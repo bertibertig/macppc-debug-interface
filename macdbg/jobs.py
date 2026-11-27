@@ -1,0 +1,74 @@
+"""Background jobs: long runs (LaunchAPPL sessions, waits for an app to quit,
+ssh commands) that must outlive a single MCP call."""
+
+from __future__ import annotations
+
+import itertools
+import threading
+import time
+import traceback
+
+_counter = itertools.count(1)
+_jobs: dict[str, "Job"] = {}
+_lock = threading.Lock()
+
+
+class Job:
+    def __init__(self, kind: str, target: str, func, args: tuple, kwargs: dict):
+        self.id = f"job{next(_counter)}"
+        self.kind, self.target = kind, target
+        self.started = time.time()
+        self.finished: float | None = None
+        self.result = None
+        self.error: str | None = None
+        self.log: list[str] = []
+        self.thread = threading.Thread(target=self._run, args=(func, args, kwargs), daemon=True)
+
+    def say(self, message: str):
+        self.log.append(f"{time.strftime('%H:%M:%S')} {message}")
+        del self.log[:-200]
+
+    def _run(self, func, args, kwargs):
+        try:
+            self.result = func(*args, progress=self.say, **kwargs)
+        except Exception as error:  # reported through job_status
+            self.error = f"{type(error).__name__}: {error}"
+            self.say(traceback.format_exc(limit=3))
+        finally:
+            self.finished = time.time()
+
+    @property
+    def state(self) -> str:
+        if self.finished is None:
+            return "running"
+        return "failed" if self.error else "done"
+
+    def as_dict(self) -> dict:
+        end = self.finished or time.time()
+        return {"id": self.id, "kind": self.kind, "target": self.target, "state": self.state,
+                "seconds": round(end - self.started, 1), "result": self.result,
+                "error": self.error, "log": self.log[-20:]}
+
+
+def start(kind: str, target: str, func, *args, **kwargs) -> Job:
+    job = Job(kind, target, func, args, kwargs)
+    with _lock:
+        _jobs[job.id] = job
+    job.thread.start()
+    return job
+
+
+def get(job_id: str) -> Job:
+    if job_id not in _jobs:
+        raise KeyError(f"unknown job {job_id} (jobs live only as long as this macdbg process)")
+    return _jobs[job_id]
+
+
+def wait(job_id: str, timeout: float) -> Job:
+    job = get(job_id)
+    job.thread.join(timeout)
+    return job
+
+
+def all_jobs() -> list[dict]:
+    return [job.as_dict() for job in _jobs.values()]

@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+*.egg-info/
+/agent/build*/
+/.macdbg/
+/.hw-out/

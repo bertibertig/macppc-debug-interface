@@ -1,0 +1,134 @@
+"""Minimal MCP server (JSON-RPC 2.0 over stdio, newline delimited), no
+dependencies. Every op in ops.OPS becomes a tool."""
+
+from __future__ import annotations
+
+import json
+import sys
+import threading
+import traceback
+
+from . import __version__
+from .ops import OPS, Image, OpError, REQUIRED
+
+PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
+INSTRUCTIONS = (
+    "macdbg drives real PowerPC Macs (Mac OS 8.6-9.2.2 via MacDbgAgent/LaunchAPPL/FTP, "
+    "OS X 10.0-10.4 via ssh). Start with `targets` and `status`. Long runs "
+    "(launchappl_run, wait_exit, shell background) return a job id: poll with job_wait. "
+    "Remote paths are POSIX style; '/' on the agent lists volumes; target 'root' is "
+    "prepended. Record results with run_mark and commit with `commit`.")
+
+_JSON_TYPES = {str: "string", int: "integer", float: "number", bool: "boolean", list: "array"}
+
+
+def tool_schema(spec) -> dict:
+    props, required = {}, []
+    for name, param in spec.params.items():
+        prop = {"type": _JSON_TYPES[param.type]}
+        if param.type is list:
+            prop["items"] = {"type": "string"}
+        if param.help:
+            prop["description"] = param.help
+        if param.choices:
+            prop["enum"] = param.choices
+        if param.required:
+            required.append(name)
+        elif param.default is not None:
+            prop["default"] = param.default
+        props[name] = prop
+    schema = {"type": "object", "properties": props}
+    if required:
+        schema["required"] = required
+    return {"name": spec.name, "description": f"[{spec.group}] {spec.help}", "inputSchema": schema}
+
+
+class Server:
+    def __init__(self, out=sys.stdout):
+        self.out = out
+        self.lock = threading.Lock()
+
+    def send(self, message: dict):
+        with self.lock:
+            self.out.write(json.dumps(message, default=str) + "\n")
+            self.out.flush()
+
+    def call_tool(self, name: str, arguments: dict) -> dict:
+        spec = OPS.get(name)
+        if spec is None:
+            return {"content": [{"type": "text", "text": f"unknown tool {name}"}], "isError": True}
+        unknown = set(arguments) - set(spec.params)
+        if unknown:
+            return {"content": [{"type": "text", "text": f"unknown arguments: {sorted(unknown)}"}],
+                    "isError": True}
+        missing = [n for n, p in spec.params.items() if p.default is REQUIRED and n not in arguments]
+        if missing:
+            return {"content": [{"type": "text", "text": f"missing arguments: {missing}"}],
+                    "isError": True}
+        try:
+            result = spec.func(**arguments)
+        except OpError as error:
+            return {"content": [{"type": "text", "text": str(error)}], "isError": True}
+        except Exception as error:
+            return {"content": [{"type": "text", "text": f"{type(error).__name__}: {error}\n"
+                                 + traceback.format_exc(limit=4)}], "isError": True}
+        content = []
+        if isinstance(result, Image):
+            png = result.pop("png_base64")
+            content.append({"type": "image", "data": png, "mimeType": "image/png"})
+        text = result if isinstance(result, str) else json.dumps(result, indent=1, default=str,
+                                                                  ensure_ascii=False)
+        content.insert(0, {"type": "text", "text": text})
+        return {"content": content}
+
+    def handle(self, message: dict):
+        method, msg_id = message.get("method"), message.get("id")
+        params = message.get("params") or {}
+        if msg_id is None:
+            return  # notifications
+        try:
+            if method == "initialize":
+                version = params.get("protocolVersion")
+                result = {"protocolVersion": version if version in PROTOCOL_VERSIONS
+                          else PROTOCOL_VERSIONS[0],
+                          "capabilities": {"tools": {"listChanged": False}},
+                          "serverInfo": {"name": "macdbg", "version": __version__},
+                          "instructions": INSTRUCTIONS}
+            elif method == "ping":
+                result = {}
+            elif method == "tools/list":
+                result = {"tools": [tool_schema(s) for s in OPS.values()]}
+            elif method == "tools/call":
+                result = self.call_tool(params.get("name", ""), params.get("arguments") or {})
+            elif method in ("resources/list", "prompts/list"):
+                result = {method.split("/")[0]: []}
+            else:
+                self.send({"jsonrpc": "2.0", "id": msg_id,
+                           "error": {"code": -32601, "message": f"method not found: {method}"}})
+                return
+            self.send({"jsonrpc": "2.0", "id": msg_id, "result": result})
+        except Exception as error:
+            self.send({"jsonrpc": "2.0", "id": msg_id,
+                       "error": {"code": -32603, "message": str(error)}})
+
+    def run(self, stream=sys.stdin):
+        for line in stream:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError:
+                self.send({"jsonrpc": "2.0", "id": None,
+                           "error": {"code": -32700, "message": "parse error"}})
+                continue
+            # Tool calls run in threads so a slow Mac never blocks ping/job_wait.
+            if message.get("method") == "tools/call":
+                threading.Thread(target=self.handle, args=(message,), daemon=True).start()
+            else:
+                self.handle(message)
+
+
+def serve() -> int:
+    Server().run()
+    return 0

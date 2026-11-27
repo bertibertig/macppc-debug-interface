@@ -1,0 +1,720 @@
+/* SITE extensions: processes, screen, input, system info, Finder info. */
+#include "agent.h"
+#include <string.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <ctype.h>
+#include <AppleEvents.h>
+#include <Events.h>
+#include <Gestalt.h>
+#include <LowMem.h>
+#include <Memory.h>
+#include <Quickdraw.h>
+#include <ShutDown.h>
+#include <Sound.h>
+#include <TextUtils.h>
+#include <Resources.h>
+#include <Timer.h>
+#include <MixedMode.h>
+#include <Patches.h>
+#include <Traps.h>
+#include <Script.h>
+
+/* deferred actions (run after the reply went out) */
+static int gPendingAction; /* 1 restart, 2 shutdown, 3 quit agent, 4 start update + quit */
+static FSSpec gUpdateSpec;
+static unsigned long gPendingTick;
+
+/* The mouse-up of a CLICK comes from a Time Manager task: it fires at
+   interrupt time even while the front app (or the Menu Manager tracking a
+   menu we opened) keeps the agent from running. */
+static TMTask gUpTask;
+static TimerUPP gUpUPP;
+static volatile int gUpArmed;
+
+static void *gUpDevice;
+static OSErr Cdm1(long selector, void *arg);
+
+static volatile int gClicksLeft;   /* further clicks after the current one */
+static volatile long gClickHoldMs;
+static volatile int gButtonDown;
+
+static void PressButton(int down)
+{
+    if (gUpDevice) {
+        Cdm1(down ? 4 : 5, gUpDevice); /* CursorDeviceButtonDown / Up */
+    } else {
+        *(volatile unsigned char *)0x172 = down ? 0 : 0x80; /* MBState */
+        PostEvent(down ? mouseDown : mouseUp, 0);
+    }
+    gButtonDown = down;
+}
+
+/* Interrupt time: releases the button, then presses it again for each
+   further click of a multi-click (double-click timing stays exact). */
+static pascal void MouseUpTask(TMTaskPtr task)
+{
+    if (gButtonDown) {
+        PressButton(0);
+        if (gClicksLeft > 0) { PrimeTime((QElemPtr)task, 80); return; }
+    } else if (gClicksLeft > 0) {
+        gClicksLeft--;
+        PressButton(1);
+        PrimeTime((QElemPtr)task, gClickHoldMs);
+        return;
+    }
+    gUpArmed = 0;
+}
+
+static void ArmMouseUp(long ms)
+{
+    if (!gUpUPP) {
+        gUpUPP = NewTimerUPP(MouseUpTask);
+        memset(&gUpTask, 0, sizeof gUpTask);
+        gUpTask.tmAddr = gUpUPP;
+        InsTime((QElemPtr)&gUpTask);
+    }
+    gUpArmed = 1;
+    PrimeTime((QElemPtr)&gUpTask, ms);
+}
+
+void SiteShutdown(void)
+{
+    if (gUpUPP) RmvTime((QElemPtr)&gUpTask);
+}
+static char gTypeQueue[512];
+static int gTypeLen, gTypePos;
+static unsigned long gTypeTick;
+
+int SiteBusy(void) { return gUpArmed || gTypePos < gTypeLen || gPendingAction; }
+
+static void OutLine(ReplyFn reply, void *ctx, const char *fmt, ...)
+{
+    char text[300];
+    va_list ap;
+    va_start(ap, fmt);
+    text[0] = ' ';
+    vsnprintf(text + 1, sizeof text - 1, fmt, ap);
+    va_end(ap);
+    reply(ctx, text);
+}
+
+static void FourCC(OSType v, char *out)
+{
+    memcpy(out, &v, 4);
+    out[4] = 0;
+    for (int i = 0; i < 4; i++) if ((unsigned char)out[i] < 32) out[i] = '?';
+}
+
+static OSType ToFourCC(const char *s)
+{
+    char b[4] = {' ', ' ', ' ', ' '};
+    for (int i = 0; i < 4 && s[i]; i++) b[i] = s[i];
+    OSType v;
+    memcpy(&v, b, 4);
+    return v;
+}
+
+static long GestaltOr(OSType sel, long fallback)
+{
+    long v;
+    return Gestalt(sel, &v) == noErr ? v : fallback;
+}
+
+/* ------------------------------------------------------------------- INFO */
+
+static const char *CpuName(long t)
+{
+    switch (t) {
+    case 0x101: return "601";
+    case 0x103: return "603";
+    case 0x104: return "604";
+    case 0x106: return "603e";
+    case 0x107: return "603ev";
+    case 0x108: return "750 (G3)";
+    case 0x109: return "604e";
+    case 0x10A: return "604ev";
+    case 0x10C: return "7400 (G4)";
+    case 0x10D: return "7410 (G4)";
+    case 0x110: return "7450 (G4)";
+    case 0x111: return "7455 (G4)";
+    case 0x112: return "7447 (G4)";
+    default: return "?";
+    }
+}
+
+static void Info(ReplyFn reply, void *ctx)
+{
+    long sysv = GestaltOr(gestaltSystemVersion, 0);
+    long mach = GestaltOr(gestaltMachineType, 0);
+    long cpu = GestaltOr(gestaltNativeCPUtype, 0);
+    long clock = GestaltOr('pclk', 0);
+    long ram = GestaltOr(gestaltPhysicalRAMSize, 0);
+    long lram = GestaltOr(gestaltLogicalRAMSize, 0);
+    long vm = GestaltOr(gestaltVMAttr, 0);
+    long ot = GestaltOr('otvr', 0);
+    Str255 machName;
+    char cname[256];
+    machName[0] = 0;
+    GetIndString(machName, kMachineNameStrID, (short)mach);
+    PToC(machName, cname);
+    reply(ctx, "200-INFO");
+    OutLine(reply, ctx, "agent=MacDbgAgent %s", AGENT_VERSION);
+    OutLine(reply, ctx, "system=%lx.%lx.%lx", (sysv >> 8) & 0xFF, (sysv >> 4) & 0xF, sysv & 0xF);
+    { const char *mn = cname; while (*mn == ' ') mn++;
+      OutLine(reply, ctx, "machine=%s (gestalt %ld)", mn, mach); }
+    OutLine(reply, ctx, "cpu=%s (0x%lx)", CpuName(cpu), cpu);
+    if (clock) OutLine(reply, ctx, "clock_mhz=%ld", clock / 1000000);
+    OutLine(reply, ctx, "ram_mb=%ld logical_mb=%ld vm=%s", ram >> 20, lram >> 20, (vm & 1) ? "on" : "off");
+    if (ot) OutLine(reply, ctx, "opentransport=%lx.%lx.%lx", (ot >> 24) & 0xFF, (ot >> 20) & 0xF, (ot >> 16) & 0xF);
+    {
+        GDHandle gd = GetMainDevice();
+        PixMapHandle pm = (**gd).gdPMap;
+        Rect r = (**pm).bounds;
+        OutLine(reply, ctx, "screen=%dx%d depth=%d", r.right - r.left, r.bottom - r.top, (**pm).pixelSize);
+    }
+    OutLine(reply, ctx, "uptime_s=%lu", TickCount() / 60);
+    OutLine(reply, ctx, "agent_free_kb=%ld agent_maxblock_kb=%ld temp_free_kb=%ld", FreeMem() >> 10,
+         MaxBlock() >> 10, (long)(TempFreeMem() >> 10));
+    {
+        unsigned long ip = NetLocalIP();
+        OutLine(reply, ctx, "ip=%lu.%lu.%lu.%lu port=%u sessions=%d", (ip >> 24) & 255, (ip >> 16) & 255,
+             (ip >> 8) & 255, ip & 255, gPrefs.port, NetSessionCount());
+    }
+    for (short index = 1;; index++) {
+        HParamBlockRec vpb;
+        Str255 name;
+        memset(&vpb, 0, sizeof vpb);
+        vpb.volumeParam.ioNamePtr = name;
+        vpb.volumeParam.ioVolIndex = index;
+        if (PBHGetVInfoSync(&vpb)) break;
+        PToC(name, cname);
+        unsigned long long blk = (unsigned long)vpb.volumeParam.ioVAlBlkSiz;
+        OutLine(reply, ctx, "volume=%s size_mb=%lu free_mb=%lu%s", cname,
+             (unsigned long)((blk * vpb.volumeParam.ioVNmAlBlks) >> 20),
+             (unsigned long)((blk * vpb.volumeParam.ioVFrBlk) >> 20),
+             (vpb.volumeParam.ioVAtrb & 0x8080) ? " locked" : "");
+    }
+    reply(ctx, "200 End");
+}
+
+/* -------------------------------------------------------------- processes */
+
+static int FindProcess(const char *who, ProcessSerialNumber *out)
+{
+    unsigned long hi, lo;
+    ProcessSerialNumber psn = {0, kNoProcess};
+    if (sscanf(who, "%lu.%lu", &hi, &lo) == 2) {
+        out->highLongOfPSN = hi;
+        out->lowLongOfPSN = lo;
+        return 1;
+    }
+    while (GetNextProcess(&psn) == noErr) {
+        ProcessInfoRec info;
+        Str255 name;
+        char cname[64];
+        memset(&info, 0, sizeof info);
+        info.processInfoLength = sizeof info;
+        info.processName = name;
+        if (GetProcessInformation(&psn, &info) == noErr) {
+            PToC(name, cname);
+            if (!strcasecmp(cname, who)) { *out = psn; return 1; }
+        }
+    }
+    return 0;
+}
+
+static void Ps(ReplyFn reply, void *ctx)
+{
+    ProcessSerialNumber psn = {0, kNoProcess}, front;
+    GetFrontProcess(&front);
+    reply(ctx, "200-PS psn type creator size_kb free_kb active_s launched_s front name");
+    while (GetNextProcess(&psn) == noErr) {
+        ProcessInfoRec info;
+        Str255 name;
+        FSSpec spec;
+        char cname[64], t[5], c[5];
+        Boolean same = false;
+        memset(&info, 0, sizeof info);
+        info.processInfoLength = sizeof info;
+        info.processName = name;
+        info.processAppSpec = &spec;
+        if (GetProcessInformation(&psn, &info) != noErr) continue;
+        SameProcess(&psn, &front, &same);
+        PToC(name, cname);
+        FourCC(info.processType, t);
+        FourCC(info.processSignature, c);
+        OutLine(reply, ctx, "%lu.%lu %s %s %ld %ld %lu %lu %s %s", psn.highLongOfPSN, psn.lowLongOfPSN, t, c,
+             info.processSize >> 10, info.processFreeMem >> 10, info.processActiveTime / 60,
+             info.processLaunchDate / 60, same ? "*" : "-", cname);
+    }
+    reply(ctx, "200 End");
+}
+
+static void Launch(const char *path, ReplyFn reply, void *ctx)
+{
+    FSSpec spec;
+    int isRoot;
+    char line[128];
+    OSErr err = FsSpec(path, &spec, &isRoot);
+    if (isRoot || err) { snprintf(line, sizeof line, "550 %s", FsErr(isRoot ? bdNamErr : err)); reply(ctx, line); return; }
+    LaunchParamBlockRec lp;
+    memset(&lp, 0, sizeof lp);
+    lp.launchBlockID = extendedBlock;
+    lp.launchEPBLength = extendedBlockLen;
+    lp.launchControlFlags = launchContinue | launchNoFileFlags;
+    lp.launchAppSpec = &spec;
+    err = LaunchApplication(&lp);
+    if (err) {
+        snprintf(line, sizeof line, "550 LaunchApplication failed (%d%s)", err,
+                 err == memFullErr ? ", not enough memory" : err == procNotFound ? ", not an app" : "");
+        reply(ctx, line);
+        return;
+    }
+    LogLine("launched %s", path);
+    snprintf(line, sizeof line, "200 PSN %lu.%lu", lp.launchProcessSN.highLongOfPSN, lp.launchProcessSN.lowLongOfPSN);
+    reply(ctx, line);
+}
+
+static void QuitApp(const char *who, ReplyFn reply, void *ctx)
+{
+    ProcessSerialNumber psn;
+    AEAddressDesc target;
+    AppleEvent ae, aeReply;
+    char line[96];
+    if (!FindProcess(who, &psn)) { reply(ctx, "550 No such process"); return; }
+    OSErr err = AECreateDesc(typeProcessSerialNumber, &psn, sizeof psn, &target);
+    if (!err) err = AECreateAppleEvent(kCoreEventClass, kAEQuitApplication, &target, kAutoGenerateReturnID,
+                                       kAnyTransactionID, &ae);
+    if (!err) {
+        err = AESend(&ae, &aeReply, kAENoReply, kAENormalPriority, kAEDefaultTimeout, NULL, NULL);
+        AEDisposeDesc(&ae);
+    }
+    AEDisposeDesc(&target);
+    snprintf(line, sizeof line, err ? "550 AESend failed (%d)" : "200 quit sent", err);
+    reply(ctx, line);
+}
+
+/* ------------------------------------------------------------------- SHOT */
+
+static void Put16(unsigned char *p, unsigned short v) { p[0] = v >> 8; p[1] = v; }
+
+static void Shot(const char *path, ReplyFn reply, void *ctx)
+{
+    FSSpec spec;
+    int isRoot;
+    short ref;
+    char line[300], ftpPath[PATH_MAX_LEN];
+    OSErr err;
+    if (path[0]) {
+        err = FsSpec(path, &spec, &isRoot);
+        if (isRoot) err = bdNamErr;
+        snprintf(ftpPath, sizeof ftpPath, "%s", path);
+    } else {
+        err = FSMakeFSSpec(gAppVRef, gAppDirID, "\pMacDbgShot", &spec);
+        FsSpecToPath(gAppVRef, gAppDirID, "\pMacDbgShot", ftpPath);
+    }
+    if (err && err != fnfErr) { snprintf(line, sizeof line, "550 %s", FsErr(err)); reply(ctx, line); return; }
+    FSpDelete(&spec);
+    if ((err = FSpCreate(&spec, AGENT_CREATOR, 'MDSH', smSystemScript)) == noErr)
+        err = FSpOpenDF(&spec, fsRdWrPerm, &ref);
+    if (err) { snprintf(line, sizeof line, "550 %s", FsErr(err)); reply(ctx, line); return; }
+
+    GDHandle gd = GetMainDevice();
+    PixMapHandle pm = (**gd).gdPMap;
+    Rect r = (**pm).bounds;
+    short depth = (**pm).pixelSize;
+    long rowBytes = (**pm).rowBytes & 0x3FFF;
+    short width = r.right - r.left, height = r.bottom - r.top;
+    Ptr base = GetPixBaseAddr(pm);
+    short colours = 0;
+    CTabHandle ct = (**pm).pmTable;
+    if (depth <= 8 && ct) colours = (**ct).ctSize + 1;
+    long rowOut = depth >= 8 ? (long)width * depth / 8 : ((long)width * depth + 7) / 8;
+
+    unsigned char header[18];
+    memcpy(header, "MDSH", 4);
+    Put16(header + 4, 1);
+    Put16(header + 6, width);
+    Put16(header + 8, height);
+    Put16(header + 10, depth);
+    header[12] = rowOut >> 24; header[13] = rowOut >> 16; header[14] = rowOut >> 8; header[15] = rowOut;
+    Put16(header + 16, colours);
+    long count = sizeof header;
+    err = FSWrite(ref, &count, header);
+    for (short i = 0; !err && i < colours; i++) {
+        unsigned char e[6];
+        RGBColor c = (**ct).ctTable[i].rgb;
+        Put16(e, c.red); Put16(e + 2, c.green); Put16(e + 4, c.blue);
+        count = 6;
+        err = FSWrite(ref, &count, e);
+    }
+    /* Copy rows through a buffer: the frame buffer is not a safe DMA source. */
+    static unsigned char rowBuf[8192];
+    for (short y = 0; !err && y < height; y++) {
+        long left = rowOut, off = 0;
+        while (!err && left > 0) {
+            long chunk = left > (long)sizeof rowBuf ? (long)sizeof rowBuf : left;
+            BlockMoveData(base + (long)y * rowBytes + off, rowBuf, chunk);
+            count = chunk;
+            err = FSWrite(ref, &count, rowBuf);
+            left -= chunk;
+            off += chunk;
+        }
+    }
+    FSClose(ref);
+    if (err) { snprintf(line, sizeof line, "550 write failed: %s", FsErr(err)); reply(ctx, line); return; }
+    snprintf(line, sizeof line, "200 %dx%dx%d %s", width, height, depth, ftpPath);
+    reply(ctx, line);
+}
+
+/* ------------------------------------------------------------------ input */
+
+/* Cursor Device Manager (_CursorDeviceDispatch, 0xAADB): the way to move
+   the pointer and press the button on OS 8/9 with ADB or USB mice. It has
+   no PowerPC entry points, so it is called through Mixed Mode. */
+typedef void *CDevPtr;
+static CDevPtr gCursorDevice;
+static int gCursorChecked;
+
+static UniversalProcPtr CdmTrap(void) { return (UniversalProcPtr)NGetTrapAddress(0xAADB, ToolTrap); }
+
+static OSErr Cdm1(long selector, void *arg)
+{
+    ProcInfoType info = kD0DispatchedPascalStackBased | RESULT_SIZE(SIZE_CODE(sizeof(OSErr)))
+        | DISPATCHED_STACK_ROUTINE_SELECTOR_SIZE(kFourByteCode)
+        | DISPATCHED_STACK_ROUTINE_PARAMETER(1, SIZE_CODE(sizeof(void *)));
+    return (OSErr)CallUniversalProc(CdmTrap(), info, selector, arg);
+}
+
+static OSErr CdmMoveTo(CDevPtr dev, long x, long y)
+{
+    ProcInfoType info = kD0DispatchedPascalStackBased | RESULT_SIZE(SIZE_CODE(sizeof(OSErr)))
+        | DISPATCHED_STACK_ROUTINE_SELECTOR_SIZE(kFourByteCode)
+        | DISPATCHED_STACK_ROUTINE_PARAMETER(1, SIZE_CODE(sizeof(void *)))
+        | DISPATCHED_STACK_ROUTINE_PARAMETER(2, SIZE_CODE(sizeof(long)))
+        | DISPATCHED_STACK_ROUTINE_PARAMETER(3, SIZE_CODE(sizeof(long)));
+    return (OSErr)CallUniversalProc(CdmTrap(), info, 1L, dev, x, y);
+}
+
+static CDevPtr CursorDevice(void)
+{
+    if (!gCursorChecked) {
+        CDevPtr dev = NULL;
+        gCursorChecked = 1;
+        if (Cdm1(0xB, &dev) == noErr && dev) gCursorDevice = dev; /* first device */
+        LogLine("cursor device manager: %s", gCursorDevice ? "yes" : "no (low-memory fallback)");
+    }
+    return gCursorDevice;
+}
+
+static void MoveMouse(short x, short y)
+{
+    Point pt;
+    CDevPtr dev = CursorDevice();
+    if (dev && CdmMoveTo(dev, x, y) == noErr) return;
+    pt.h = x;
+    pt.v = y;
+    LMSetMouseTemp(pt);
+    LMSetRawMouseLocation(pt);
+    LMSetMouseLocation(pt);
+    *(volatile unsigned char *)0x8CE = *(volatile unsigned char *)0x8CF; /* CrsrNew = CrsrCouple */
+}
+
+static void PostKey(EventKind kind, short code, unsigned char ch, short mods)
+{
+    EvQElPtr qel = NULL;
+    if (PPostEvent(kind, ((unsigned long)code << 8) | ch, &qel) == noErr && qel) qel->evtQModifiers = mods;
+}
+
+static void SetKeyMapBit(short code, int down)
+{
+    unsigned char *km = (unsigned char *)0x174; /* KeyMap */
+    if (code < 0 || code > 127) return;
+    if (down) km[code >> 3] |= 1 << (code & 7);
+    else km[code >> 3] &= ~(1 << (code & 7));
+}
+
+/* US layout virtual key codes for typing plain text. */
+static short KeyCodeFor(unsigned char c, short *mods)
+{
+    static const char *row = "asdfhgzxcv\0bqweryt123465=97-80]ou[ip\rlj'k;\\,/nm.\t `";
+    *mods = 0;
+    if (c >= 'A' && c <= 'Z') { *mods = shiftKey; c = c - 'A' + 'a'; }
+    for (int i = 0; i < 51; i++) if ((unsigned char)row[i] == c && row[i]) return i;
+    return 0x7F;
+}
+
+void SiteIdle(void)
+{
+    unsigned long now = TickCount();
+    if (gTypePos < gTypeLen && now >= gTypeTick) {
+        short mods;
+        unsigned char c = gTypeQueue[gTypePos++];
+        short code = KeyCodeFor(c, &mods);
+        PostKey(keyDown, code, c, mods);
+        PostKey(keyUp, code, c, mods);
+        gTypeTick = now + 2;
+    }
+    if (gPendingAction && now >= gPendingTick) {
+        int action = gPendingAction;
+        gPendingAction = 0;
+        if (action == 3) { gQuit = 1; return; }
+        if (action == 4) {
+            /* No WaitNextEvent between launch and quit: the new copy only runs
+               after this process is gone, so it can bind the port. */
+            LaunchParamBlockRec lp;
+            memset(&lp, 0, sizeof lp);
+            lp.launchBlockID = extendedBlock;
+            lp.launchEPBLength = extendedBlockLen;
+            lp.launchControlFlags = launchContinue | launchNoFileFlags;
+            lp.launchAppSpec = &gUpdateSpec;
+            LaunchApplication(&lp);
+            gQuit = 1;
+            return;
+        }
+        for (short index = 1;; index++) { /* flush every volume first */
+            HParamBlockRec vpb;
+            memset(&vpb, 0, sizeof vpb);
+            vpb.volumeParam.ioVolIndex = index;
+            if (PBHGetVInfoSync(&vpb)) break;
+            FlushVol(NULL, vpb.volumeParam.ioVRefNum);
+        }
+        if (action == 1) ShutDwnStart();
+        else ShutDwnPower();
+    }
+}
+
+/* ------------------------------------------------------------- Finder info */
+
+static void GetInfo(const char *path, ReplyFn reply, void *ctx)
+{
+    FSSpec spec;
+    CInfoPBRec pb;
+    int isRoot;
+    char t[5], c[5], cd[20], md[20], line[96];
+    OSErr err = FsSpec(path, &spec, &isRoot);
+    if (!isRoot && !err) err = FsInfo(&spec, &pb);
+    if (isRoot || err) { snprintf(line, sizeof line, "550 %s", FsErr(isRoot ? bdNamErr : err)); reply(ctx, line); return; }
+    reply(ctx, "200-GETINFO");
+    if (pb.hFileInfo.ioFlAttrib & ioDirMask) {
+        MacDateString(pb.dirInfo.ioDrCrDat, 1, cd);
+        MacDateString(pb.dirInfo.ioDrMdDat, 1, md);
+        OutLine(reply, ctx, "kind=folder items=%d dirid=%ld created=%s modified=%s", pb.dirInfo.ioDrNmFls,
+             pb.dirInfo.ioDrDirID, cd, md);
+    } else {
+        FourCC(pb.hFileInfo.ioFlFndrInfo.fdType, t);
+        FourCC(pb.hFileInfo.ioFlFndrInfo.fdCreator, c);
+        MacDateString(pb.hFileInfo.ioFlCrDat, 1, cd);
+        MacDateString(pb.hFileInfo.ioFlMdDat, 1, md);
+        OutLine(reply, ctx, "kind=file type=%s creator=%s flags=0x%04x", t, c,
+             (unsigned short)pb.hFileInfo.ioFlFndrInfo.fdFlags);
+        OutLine(reply, ctx, "data=%ld rsrc=%ld locked=%s", pb.hFileInfo.ioFlLgLen, pb.hFileInfo.ioFlRLgLen,
+             (pb.hFileInfo.ioFlAttrib & 1) ? "yes" : "no");
+        OutLine(reply, ctx, "created=%s modified=%s", cd, md);
+    }
+    reply(ctx, "200 End");
+}
+
+static void SetType(const char *args, ReplyFn reply, void *ctx)
+{
+    /* path may contain spaces: TYPE and CREATOR are the last two words */
+    char buf[PATH_MAX_LEN + 16];
+    char line[96];
+    snprintf(buf, sizeof buf, "%s", args);
+    char *creator = strrchr(buf, ' ');
+    if (!creator) { reply(ctx, "501 SETTYPE path TYPE CREA"); return; }
+    *creator++ = 0;
+    char *type = strrchr(buf, ' ');
+    if (!type) { reply(ctx, "501 SETTYPE path TYPE CREA"); return; }
+    *type++ = 0;
+    FSSpec spec;
+    FInfo fi;
+    int isRoot;
+    OSErr err = FsSpec(buf, &spec, &isRoot);
+    if (!isRoot && !err) err = FSpGetFInfo(&spec, &fi);
+    if (!isRoot && !err) {
+        fi.fdType = ToFourCC(type);
+        fi.fdCreator = ToFourCC(creator);
+        err = FSpSetFInfo(&spec, &fi);
+    }
+    snprintf(line, sizeof line, (isRoot || err) ? "550 %s" : "200 OK", FsErr(isRoot ? bdNamErr : err));
+    reply(ctx, line);
+}
+
+/* ------------------------------------------------------------- dispatcher */
+
+static const char *kHelp[] = {
+    "FORK DATA|RSRC|MACB      fork used by RETR/STOR/SIZE (MACB = MacBinary II)",
+    "GETINFO path             Finder info, fork sizes, dates",
+    "SETTYPE path TYPE CREA   set Finder type and creator",
+    "PS                       processes (psn type creator size free active launched front name)",
+    "LAUNCH path              launch an application, returns PSN",
+    "QUITAPP psn|name         send the quit Apple event",
+    "FRONT psn|name           bring a process to the front",
+    "SHOT [path]              dump the main screen (MDSH format), returns its path",
+    "MOUSE x y                move the pointer",
+    "CLICK x y [ticks] [n]    click n times (button held for ticks, default 6)",
+    "KEY code [char] [mods]   key down+up event (mods: cmd 256 shift 512 option 2048 ctrl 4096)",
+    "KEYDOWN code / KEYUP code  hold/release (event + KeyMap)",
+    "TYPE text                type text (US key codes)",
+    "INFO                     system information",
+    "FLUSH                    flush all volumes",
+    "QUIET seconds            wake up rarely (measurements)",
+    "RESTART YES / SHUTDOWN YES",
+    "UPDATE path              replace this agent with the app at path and restart it",
+    "LOG / VERSION / BEEP / EXIT",
+    NULL};
+
+void SiteCommand(const char *args, const char *cwd, ReplyFn reply, void *ctx, int *forkMode)
+{
+    char verb[16], rest[PATH_MAX_LEN + 64], path[PATH_MAX_LEN], line[160];
+    int i = 0;
+    while (*args == ' ') args++;
+    while (*args && *args != ' ' && i < 15) verb[i++] = toupper((unsigned char)*args++);
+    verb[i] = 0;
+    while (*args == ' ') args++;
+    snprintf(rest, sizeof rest, "%s", args);
+    LogLine("SITE %s %.40s", verb, rest);
+
+    if (!strcmp(verb, "HELP")) {
+        reply(ctx, "214-MacDbgAgent SITE commands:");
+        for (int k = 0; kHelp[k]; k++) OutLine(reply, ctx, "%s", kHelp[k]);
+        reply(ctx, "214 End");
+    } else if (!strcmp(verb, "VERSION")) {
+        snprintf(line, sizeof line, "200 MacDbgAgent %s PPC OpenTransport", AGENT_VERSION);
+        reply(ctx, line);
+    } else if (!strcmp(verb, "FORK")) {
+        for (char *p = rest; *p; p++) *p = toupper((unsigned char)*p);
+        if (!strcmp(rest, "DATA")) *forkMode = FORK_DATA;
+        else if (!strcmp(rest, "RSRC")) *forkMode = FORK_RSRC;
+        else if (!strcmp(rest, "MACB")) *forkMode = FORK_MACB;
+        else { reply(ctx, "501 FORK DATA|RSRC|MACB"); return; }
+        snprintf(line, sizeof line, "200 FORK %s", rest);
+        reply(ctx, line);
+    } else if (!strcmp(verb, "INFO")) {
+        Info(reply, ctx);
+    } else if (!strcmp(verb, "PS")) {
+        Ps(reply, ctx);
+    } else if (!strcmp(verb, "LAUNCH")) {
+        FsJoin(cwd, rest, path);
+        Launch(path, reply, ctx);
+    } else if (!strcmp(verb, "QUITAPP")) {
+        QuitApp(rest, reply, ctx);
+    } else if (!strcmp(verb, "FRONT")) {
+        ProcessSerialNumber psn;
+        if (!FindProcess(rest, &psn)) reply(ctx, "550 No such process");
+        else reply(ctx, SetFrontProcess(&psn) ? "550 SetFrontProcess failed" : "200 OK");
+    } else if (!strcmp(verb, "SHOT")) {
+        if (rest[0]) FsJoin(cwd, rest, path); else path[0] = 0;
+        Shot(path, reply, ctx);
+    } else if (!strcmp(verb, "MOUSE")) {
+        int x, y;
+        if (sscanf(rest, "%d %d", &x, &y) != 2) { reply(ctx, "501 MOUSE x y"); return; }
+        MoveMouse(x, y);
+        reply(ctx, "200 OK");
+    } else if (!strcmp(verb, "CLICK")) {
+        int x, y, ticks = 6, count = 1;
+        if (sscanf(rest, "%d %d %d %d", &x, &y, &ticks, &count) < 2) { reply(ctx, "501 CLICK x y [ticks] [count]"); return; }
+        if (gUpArmed) { reply(ctx, "450 previous click still running"); return; }
+        MoveMouse(x, y);
+        gUpDevice = CursorDevice();
+        gClickHoldMs = (ticks > 0 ? ticks : 1) * 1000L / 60;
+        gClicksLeft = count > 1 ? (count > 5 ? 4 : count - 1) : 0;
+        PressButton(1);
+        ArmMouseUp(gClickHoldMs);
+        reply(ctx, "200 OK");
+    } else if (!strcmp(verb, "KEY")) {
+        int code = 0, ch = 0, mods = 0;
+        if (sscanf(rest, "%d %d %d", &code, &ch, &mods) < 1) { reply(ctx, "501 KEY code [char] [mods]"); return; }
+        PostKey(keyDown, code, ch, mods);
+        PostKey(keyUp, code, ch, mods);
+        reply(ctx, "200 OK");
+    } else if (!strcmp(verb, "KEYDOWN") || !strcmp(verb, "KEYUP")) {
+        int code = atoi(rest), down = !strcmp(verb, "KEYDOWN");
+        SetKeyMapBit(code, down);
+        PostKey(down ? keyDown : keyUp, code, 0, 0);
+        reply(ctx, "200 OK");
+    } else if (!strcmp(verb, "TYPE")) {
+        int n = strlen(rest);
+        if (gTypeLen - gTypePos + n > (int)sizeof gTypeQueue) { reply(ctx, "452 Type queue full"); return; }
+        memmove(gTypeQueue, gTypeQueue + gTypePos, gTypeLen - gTypePos);
+        gTypeLen -= gTypePos;
+        gTypePos = 0;
+        memcpy(gTypeQueue + gTypeLen, rest, n);
+        gTypeLen += n;
+        reply(ctx, "200 OK");
+    } else if (!strcmp(verb, "GETINFO")) {
+        FsJoin(cwd, rest, path);
+        GetInfo(path, reply, ctx);
+    } else if (!strcmp(verb, "SETTYPE")) {
+        char joined[PATH_MAX_LEN + 16];
+        char *last2 = strrchr(rest, ' ');
+        if (last2) { *last2 = 0; char *last1 = strrchr(rest, ' '); *last2 = ' ';
+                     if (last1) { *last1 = 0; FsJoin(cwd, rest, path); *last1 = ' ';
+                                  snprintf(joined, sizeof joined, "%s%s", path, last1); SetType(joined, reply, ctx); return; } }
+        reply(ctx, "501 SETTYPE path TYPE CREA");
+    } else if (!strcmp(verb, "FLUSH")) {
+        int n = 0;
+        for (short index = 1;; index++) {
+            HParamBlockRec vpb;
+            memset(&vpb, 0, sizeof vpb);
+            vpb.volumeParam.ioVolIndex = index;
+            if (PBHGetVInfoSync(&vpb)) break;
+            if (FlushVol(NULL, vpb.volumeParam.ioVRefNum) == noErr) n++;
+        }
+        snprintf(line, sizeof line, "200 flushed %d volume(s)", n);
+        reply(ctx, line);
+    } else if (!strcmp(verb, "QUIET")) {
+        long secs = atol(rest);
+        gQuietUntil = TickCount() + (unsigned long)(secs > 0 ? secs : 0) * 60;
+        snprintf(line, sizeof line, "200 quiet for %ld s", secs);
+        reply(ctx, line);
+    } else if (!strcmp(verb, "RESTART") || !strcmp(verb, "SHUTDOWN")) {
+        if (strcmp(rest, "YES")) { reply(ctx, "501 add YES to confirm"); return; }
+        gPendingAction = !strcmp(verb, "RESTART") ? 1 : 2;
+        gPendingTick = TickCount() + 60;
+        reply(ctx, "200 in 1 s");
+    } else if (!strcmp(verb, "EXIT")) {
+        gPendingAction = 3;
+        gPendingTick = TickCount() + 30;
+        reply(ctx, "200 agent quits");
+    } else if (!strcmp(verb, "UPDATE")) {
+        FSSpec newSpec, self, old, folder;
+        Str255 selfName;
+        int isRoot;
+        FsJoin(cwd, rest, path);
+        OSErr err = FsSpec(path, &newSpec, &isRoot);
+        if (isRoot) err = bdNamErr;
+        StringPtr cur = LMGetCurApName();
+        memcpy(selfName, cur, cur[0] + 1);
+        if (!err) err = FSMakeFSSpec(gAppVRef, gAppDirID, selfName, &self);
+        if (!err && (newSpec.vRefNum != gAppVRef || newSpec.parID != gAppDirID)) {
+            err = FSMakeFSSpec(gAppVRef, gAppDirID, "\p", &folder);
+            if (!err) err = FSpCatMove(&newSpec, &folder);
+            newSpec.parID = gAppDirID;
+        }
+        if (!err) {
+            if (FSMakeFSSpec(gAppVRef, gAppDirID, "\pMacDbgAgent.old", &old) == noErr) FSpDelete(&old);
+            err = FSpRename(&self, "\pMacDbgAgent.old");
+        }
+        if (!err) err = FSpRename(&newSpec, selfName);
+        if (!err) err = FSMakeFSSpec(gAppVRef, gAppDirID, selfName, &gUpdateSpec);
+        if (err) { snprintf(line, sizeof line, "550 update failed: %s (%d)", FsErr(err), err); reply(ctx, line); return; }
+        LogLine("updating: restarting as new version");
+        gPendingAction = 4;
+        gPendingTick = TickCount() + 30;
+        reply(ctx, "200 restarting with the new agent (old copy: MacDbgAgent.old)");
+    } else if (!strcmp(verb, "LOG")) {
+        reply(ctx, "200-LOG");
+        for (int k = 0; k < LogCount(); k++) OutLine(reply, ctx, "%s", LogGet(k));
+        reply(ctx, "200 End");
+    } else if (!strcmp(verb, "BEEP")) {
+        SysBeep(10);
+        reply(ctx, "200 OK");
+    } else {
+        snprintf(line, sizeof line, "502 SITE %s unknown (SITE HELP)", verb);
+        reply(ctx, line);
+    }
+}

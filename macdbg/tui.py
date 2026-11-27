@@ -1,0 +1,438 @@
+"""`macdbg tui`: set up targets, ping them, run a self-test, deploy the agent,
+take screenshots and run the host FTP server, in a terminal UI (curses)."""
+
+from __future__ import annotations
+
+import curses
+import json
+import os
+import posixpath
+import re
+import threading
+import time
+import traceback
+
+from . import __version__, config, ftpd, ops
+
+ACTIONS = [
+    ("p", "Ping / status", "status"),
+    ("w", "Watch all targets", "watch"),
+    ("t", "Run self-test", "selftest"),
+    ("i", "System info", "sysinfo"),
+    ("o", "Processes", "ps"),
+    ("s", "Screenshot", "screenshot"),
+    ("d", "Deploy / update agent", "deploy"),
+    ("n", "New target", "new"),
+    ("e", "Edit target", "edit"),
+    ("x", "Delete target", "delete"),
+    ("m", "Import machines.json", "import"),
+    ("f", "Host FTP server on/off", "ftpd"),
+    ("c", "SITE command", "site"),
+    ("q", "Quit", "quit"),
+]
+
+
+class TUI:
+    def __init__(self, screen):
+        self.screen = screen
+        self.log: list[tuple[str, int]] = []
+        self.lock = threading.Lock()
+        self.targets: dict[str, dict] = {}
+        self.state: dict[str, dict] = {}
+        self.selected = 0
+        self.busy = ""
+        self.watch = False
+        self.reload()
+        curses.curs_set(0)
+        curses.start_color()
+        curses.use_default_colors()
+        for index, colour in enumerate((curses.COLOR_GREEN, curses.COLOR_RED, curses.COLOR_YELLOW,
+                                        curses.COLOR_CYAN, curses.COLOR_BLUE, curses.COLOR_MAGENTA), 1):
+            curses.init_pair(index, colour, -1)
+        curses.init_pair(7, curses.COLOR_BLACK, curses.COLOR_CYAN)
+        curses.init_pair(8, curses.COLOR_WHITE, curses.COLOR_BLUE)
+        self.screen.timeout(250)
+        self.say(f"macdbg {__version__} - config: {self.source or config.TARGETS_PATH}", 4)
+        if not self.targets:
+            self.say("No targets yet: press n (new) or m (import classic-mac-hardware machines.json).", 3)
+
+    # ------------------------------------------------------------------ data
+    def reload(self):
+        raw, self.source = config.load_raw()
+        self.raw = raw
+        self.targets = config.all_targets()
+        self.names = sorted(self.targets)
+        self.selected = min(self.selected, max(0, len(self.names) - 1))
+
+    @property
+    def current(self) -> str | None:
+        return self.names[self.selected] if self.names else None
+
+    def say(self, text: str, colour: int = 0):
+        with self.lock:
+            for line in str(text).splitlines() or [""]:
+                self.log.append((line, colour))
+            del self.log[:-500]
+
+    def run(self, label: str, func, *args):
+        if self.busy:
+            self.say(f"busy with {self.busy}", 3)
+            return
+
+        def worker():
+            self.busy = label
+            try:
+                func(*args)
+            except Exception as error:
+                self.say(f"{label}: {type(error).__name__}: {error}", 2)
+                self.say(traceback.format_exc(limit=2), 2)
+            finally:
+                self.busy = ""
+        threading.Thread(target=worker, daemon=True).start()
+
+    # --------------------------------------------------------------- drawing
+    def draw(self):
+        s = self.screen
+        s.erase()
+        height, width = s.getmaxyx()
+        if height < 20 or width < 70:
+            s.addstr(0, 0, "Terminal too small (need 70x20)")
+            s.refresh()
+            return
+        title = f" macdbg {__version__}  PowerPC Mac test & debug "
+        s.addstr(0, 0, title.ljust(width), curses.color_pair(8) | curses.A_BOLD)
+        ftp = ftpd.BACKGROUND.status()
+        right = (f"ftpd {ftp['address']} " if ftp.get("running") else "ftpd off ") + \
+            ("watch on " if self.watch else "") + (f"[{self.busy}]" if self.busy else "")
+        s.addstr(0, max(len(title), width - len(right) - 1), right, curses.color_pair(8))
+
+        left = 38
+        s.addstr(2, 1, "TARGETS", curses.A_BOLD)
+        for row, name in enumerate(self.names[:12]):
+            t = self.targets[name]
+            st = self.state.get(name, {})
+            mark, colour = "?", 3
+            if st:
+                up = st.get("agent", {}).get("open") or st.get("launchappl", {}).get("open") \
+                    or st.get("ftp", {}).get("open") or st.get("ssh", {}).get("open")
+                mark, colour = ("●", 1) if up else (("◐", 3) if st.get("ping") else ("○", 2))
+            attr = curses.color_pair(7) if row == self.selected else 0
+            label = f" {name[:18]:<18} {('OS ' + t.get('os', ''))[:12]:<12}"
+            s.addstr(3 + row, 1, mark, curses.color_pair(colour))
+            s.addstr(3 + row, 2, label[:left - 3], attr)
+        top = 4 + min(len(self.names), 12)
+        if self.current:
+            t = self.targets[self.current]
+            st = self.state.get(self.current, {})
+            s.addstr(top, 1, "DETAILS", curses.A_BOLD)
+            lines = [f"host   {t.get('host', '')}"]
+            for backend, default in (("agent", 2121), ("launchappl", 1984), ("ftp", 21), ("ssh", 22)):
+                if isinstance(t.get(backend), dict):
+                    port = t[backend].get("port", default)
+                    state = st.get(backend, {})
+                    flag = "" if not st else (" open" if state.get("open") else " closed")
+                    lines.append(f"{backend:<10} :{port}{flag}")
+            if st:
+                lines.append(f"ping   {'ok' if st.get('ping') else 'no answer'}")
+                if st.get("agent", {}).get("version"):
+                    lines.append(st["agent"]["version"][:left - 3])
+            for offset, line in enumerate(lines[:8]):
+                colour = 1 if line.endswith("open") or line.endswith(" ok") else \
+                    2 if line.endswith("closed") or line.endswith("no answer") else 0
+                s.addstr(top + 1 + offset, 2, line[:left - 3], curses.color_pair(colour))
+            top += 2 + len(lines[:8])
+        s.addstr(top, 1, "ACTIONS", curses.A_BOLD)
+        for row, (key, label, _) in enumerate(ACTIONS):
+            y = top + 1 + row // 2
+            x = 2 + (row % 2) * 18
+            if y >= height - 2:
+                break
+            s.addstr(y, x, key, curses.color_pair(6) | curses.A_BOLD)
+            s.addstr(y, x + 2, label[:15])
+
+        for y in range(1, height - 1):
+            s.addch(y, left, curses.ACS_VLINE)
+        s.addstr(2, left + 2, "OUTPUT", curses.A_BOLD)
+        with self.lock:
+            visible = self.log[-(height - 5):]
+        for row, (line, colour) in enumerate(visible):
+            s.addstr(3 + row, left + 2, line[:width - left - 3], curses.color_pair(colour))
+        footer = " ↑↓ target  keys: action  q quit "
+        s.addstr(height - 1, 0, footer.ljust(width - 1), curses.color_pair(8))
+        s.refresh()
+
+    # ----------------------------------------------------------------- input
+    def prompt(self, question: str, default: str = "") -> str | None:
+        s = self.screen
+        height, width = s.getmaxyx()
+        s.timeout(-1)
+        curses.curs_set(1)
+        text = default
+        try:
+            while True:
+                s.addstr(height - 1, 0, (f" {question} [{default}]: " if default else f" {question}: ")
+                         .ljust(width - 1)[:width - 1], curses.color_pair(7))
+                shown = f" {question}" + (f" [{default}]" if default else "") + ": "
+                s.addstr(height - 1, len(shown), text[:width - len(shown) - 2], curses.color_pair(7))
+                s.refresh()
+                key = s.get_wch()
+                if key in ("\n", "\r", curses.KEY_ENTER):
+                    return text
+                if key == "\x1b":
+                    return None
+                if key in (curses.KEY_BACKSPACE, "\x7f", "\b"):
+                    text = text[:-1]
+                elif isinstance(key, str) and key.isprintable():
+                    text += key
+        finally:
+            curses.curs_set(0)
+            s.timeout(250)
+
+    # --------------------------------------------------------------- actions
+    def need_target(self) -> str | None:
+        if not self.current:
+            self.say("no target selected", 2)
+        return self.current
+
+    def do_status(self, name=None):
+        name = name or self.need_target()
+        if not name:
+            return
+        result = ops.op_status(name)
+        self.state[name] = result
+        self.say(f"{name}: " + json.dumps({k: v for k, v in result.items() if k not in ('target',)}), 1)
+
+    def watch_loop(self):
+        while self.watch:
+            for name in list(self.names):
+                try:
+                    self.state[name] = ops.op_status(name)
+                except Exception as error:
+                    self.say(f"{name}: {error}", 2)
+            for _ in range(20):
+                if not self.watch:
+                    return
+                time.sleep(0.5)
+
+    def do_selftest(self):
+        name = self.need_target()
+        if not name:
+            return
+        t = self.targets[name]
+        results = []
+
+        def step(label, func):
+            start = time.time()
+            try:
+                detail = func()
+                results.append(True)
+                self.say(f"  PASS {label} ({time.time() - start:.1f}s) {detail or ''}", 1)
+                return True
+            except Exception as error:
+                results.append(False)
+                self.say(f"  FAIL {label}: {type(error).__name__}: {error}", 2)
+                return False
+
+        self.say(f"self-test {name}", 4)
+        status = ops.op_status(name)
+        self.state[name] = status
+        step("ping", lambda: None if status["ping"] else (_ for _ in ()).throw(RuntimeError("no reply")))
+        if isinstance(t.get("agent"), dict):
+            if step("agent port", lambda: None if status["agent"]["open"] else
+                    (_ for _ in ()).throw(RuntimeError("closed"))):
+                info = {}
+
+                def sysinfo():
+                    text = ops.op_sysinfo(name)
+                    for line in text.splitlines():
+                        info.update(re.findall(r"(\w+)=(.*?)(?= \w+=|$)", line))
+                    return f"Mac OS {info.get('system')} {info.get('cpu')} {info.get('ram_mb')} MB"
+                step("sysinfo", sysinfo)
+                volume = {}
+
+                def listing():
+                    entries = ops.op_ls(name, "/")
+                    volume["name"] = entries[0]["name"]
+                    return ", ".join(e["name"] for e in entries)
+                step("list volumes", listing)
+                if volume:
+                    base = f"/{volume['name']}/macdbg-selftest"
+
+                    def roundtrip():
+                        payload = os.urandom(65536)
+                        tmp = os.path.join(os.path.expanduser("~/.cache"), "macdbg-selftest.bin")
+                        os.makedirs(os.path.dirname(tmp), exist_ok=True)
+                        with ops.agent(t) as a:
+                            saved, a.root = a.root, ""
+                            a.put(payload, base)
+                            back = a.get(base)
+                            a.site(f"SETTYPE {base} TEST MDbA")
+                            info_text = a.site(f"GETINFO {base}")
+                            a.delete(base)
+                            a.root = saved
+                        if back != payload:
+                            raise RuntimeError("data differs")
+                        if "type=TEST" not in info_text:
+                            raise RuntimeError("SETTYPE not applied")
+                        return "64 KB up/down, type/creator ok"
+                    step("file round trip", roundtrip)
+                step("process list", lambda: f"{len(ops.op_ps(name).splitlines())} processes")
+                step("screenshot", lambda: ops.op_screenshot(name)["local"])
+        if isinstance(t.get("launchappl"), dict):
+            step("LaunchAPPL port", lambda: None if status["launchappl"]["open"] else
+                 (_ for _ in ()).throw(RuntimeError("closed (LaunchAPPLServer not running?)")))
+        if isinstance(t.get("ftp"), dict):
+            step("FTP port", lambda: None if status["ftp"]["open"] else
+                 (_ for _ in ()).throw(RuntimeError("closed")))
+        if isinstance(t.get("ssh"), dict):
+            step("ssh", lambda: ops.op_shell(name, "sw_vers").strip().replace("\n", " "))
+        passed = sum(results)
+        self.say(f"self-test {name}: {passed}/{len(results)} passed", 1 if passed == len(results) else 2)
+
+    def edit_target(self, name: str | None):
+        existing = self.raw.get("targets", {}).get(name, {}) if name else {}
+        key = name or self.prompt("target id (e.g. pbg3)")
+        if not key:
+            return
+        fields = {}
+        for label, path, default in (
+                ("name", ("name",), existing.get("name", "")),
+                ("Mac OS version (8.6 ... 10.4.11)", ("os",), existing.get("os", "9.2.2")),
+                ("host / IP", ("host",), existing.get("host", "")),
+                ("agent port (empty: none)", ("agent", "port"), str(existing.get("agent", {}).get("port", 2121))),
+                ("LaunchAPPL port (empty: none)", ("launchappl", "port"),
+                 str(existing.get("launchappl", {}).get("port", 1984))),
+                ("legacy FTP user (empty: no FTP)", ("ftp", "user"), existing.get("ftp", {}).get("user", "")),
+                ("ssh user (OS X; empty: none)", ("ssh", "user"), existing.get("ssh", {}).get("user", "")),
+                ("project root on the Mac (optional)", ("root",), existing.get("root", ""))):
+            answer = self.prompt(label, default)
+            if answer is None:
+                self.say("cancelled", 3)
+                return
+            fields[path] = answer or ""
+        entry = {k: v for k, v in existing.items() if k not in ("agent", "launchappl", "ftp", "ssh")}
+        for path, value in fields.items():
+            if len(path) == 1:
+                if value:
+                    entry[path[0]] = value
+                else:
+                    entry.pop(path[0], None)
+            elif value:
+                backend = dict(existing.get(path[0], {}))
+                backend[path[1]] = int(value) if path[1] == "port" else value
+                entry[path[0]] = backend
+        if "ftp" in entry:
+            entry["ftp"].setdefault("password", "${CLASSIC_MAC_FTP_PASSWORD}")
+        if "agent" in entry:
+            entry["agent"].setdefault("password", "${MACDBG_AGENT_PASSWORD}")
+        if "ssh" in entry:
+            entry["ssh"].setdefault("legacy", True)
+        raw = self.raw if self.source == config.TARGETS_PATH else dict(self.raw)
+        raw.setdefault("targets", {})[key] = entry
+        raw.setdefault("default", key)
+        path = config.save_raw(raw)
+        self.say(f"saved {key} to {path}", 1)
+        self.reload()
+        if key in self.names:
+            self.selected = self.names.index(key)
+
+    def do_deploy(self):
+        name = self.need_target()
+        if not name:
+            return
+        method = self.prompt("method: a = update running agent, l = via LaunchAPPLServer, f = via FTP", "a")
+        if method is None:
+            return
+        method = {"a": "agent", "l": "launchappl", "f": "ftp"}.get(method[:1].lower(), "agent")
+        binary = ops.default_agent_bin()
+        if not os.path.exists(binary):
+            self.say(f"no agent build at {binary}: run tools/build-agent.sh", 2)
+            return
+        self.run("deploy", lambda: self.say(json.dumps(ops.op_agent_deploy(name, method, binary),
+                                                      default=str)[:2000], 1))
+
+    def do_ftpd(self):
+        if ftpd.BACKGROUND.status().get("running"):
+            ftpd.BACKGROUND.stop()
+            self.say("host ftpd stopped", 3)
+            return
+        root = self.prompt("folder to serve", os.path.abspath("ftp-share"))
+        if root is None:
+            return
+        port = self.prompt("port", "2100")
+        if port is None:
+            return
+        address = ftpd.BACKGROUND.start(root, "0.0.0.0", int(port or 2100))
+        self.say(f"host ftpd serving {root} on {address[0]}:{address[1]} (anonymous)", 1)
+
+    def handle(self, key):
+        if key in (curses.KEY_UP, "k"):
+            self.selected = max(0, self.selected - 1)
+            return True
+        if key in (curses.KEY_DOWN, "j"):
+            self.selected = min(max(0, len(self.names) - 1), self.selected + 1)
+            return True
+        action = next((a[2] for a in ACTIONS if a[0] == key), None)
+        if action == "quit":
+            return False
+        name = self.current
+        if action == "status":
+            self.run("status", self.do_status)
+        elif action == "watch":
+            self.watch = not self.watch
+            self.say(f"watch {'on' if self.watch else 'off'}", 3)
+            if self.watch:
+                threading.Thread(target=self.watch_loop, daemon=True).start()
+        elif action == "selftest":
+            self.run("self-test", self.do_selftest)
+        elif action == "sysinfo" and self.need_target():
+            self.run("sysinfo", lambda: self.say(ops.op_sysinfo(name)))
+        elif action == "ps" and self.need_target():
+            self.run("ps", lambda: self.say(ops.op_ps(name)))
+        elif action == "screenshot" and self.need_target():
+            self.run("screenshot", lambda: self.say("saved " + ops.op_screenshot(name)["local"], 1))
+        elif action == "deploy":
+            self.do_deploy()
+        elif action == "new":
+            self.edit_target(None)
+        elif action == "edit" and self.need_target():
+            self.edit_target(name)
+        elif action == "delete" and self.need_target():
+            if self.prompt(f"delete target {name}? type yes") == "yes":
+                self.raw.get("targets", {}).pop(name, None)
+                config.save_raw(self.raw)
+                self.say(f"deleted {name}", 3)
+                self.reload()
+        elif action == "import":
+            try:
+                result = ops.op_targets_import(overwrite=False)
+                self.say(f"imported {', '.join(result['targets'])}", 1)
+            except Exception as error:
+                self.say(str(error), 2)
+            self.reload()
+        elif action == "ftpd":
+            self.do_ftpd()
+        elif action == "site" and self.need_target():
+            command = self.prompt("SITE command (HELP lists them)", "HELP")
+            if command:
+                self.run("site", lambda: self.say(ops.op_site(name, command)))
+        return True
+
+    def loop(self):
+        while True:
+            self.draw()
+            try:
+                key = self.screen.get_wch()
+            except curses.error:
+                continue
+            if key == curses.KEY_RESIZE:
+                continue
+            if not self.handle(key):
+                self.watch = False
+                return
+
+
+def main() -> int:
+    os.environ.setdefault("ESCDELAY", "50")
+    curses.wrapper(lambda screen: TUI(screen).loop())
+    return 0
