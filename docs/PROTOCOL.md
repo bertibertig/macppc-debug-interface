@@ -37,11 +37,12 @@ ABOR STAT HELP SITE`. Kein aktiver Modus (`PORT` → 502).
 | `SITE LAUNCH pfad` | `200 PSN hi.lo` (`LaunchApplication`, blockiert nicht) |
 | `SITE QUITAPP psn\|name` | Apple Event `aevt/quit` |
 | `SITE FRONT psn\|name` | `SetFrontProcess` |
-| `SITE SHOT [pfad]` | `200 WxHxD /pfad` — Hauptbildschirm als MDSH-Datei (Standard: `MacDbgShot` im Agent-Ordner) |
+| `SITE SHOT [pfad]` | `200 WxHxD /pfad` — Hauptbildschirm als MDSH-Datei (Standard: `MacDbgShot` im Preferences-Ordner) |
 | `SITE MOUSE x y` | Zeiger bewegen (Cursor Device Manager, sonst Low-Memory) |
-| `SITE CLICK x y [ticks] [n]` | n Klicks, Taste je `ticks`/60 s gedrückt; Loslassen im Time-Manager-Task |
-| `SITE KEY code [char] [mods]` | keyDown+keyUp-Event (mods: cmd 256, shift 512, option 2048, control 4096) |
-| `SITE KEYDOWN code` / `KEYUP code` | Taste halten/lösen (Event + `KeyMap`) |
+| `SITE CLICK x y [ticks] [n]` | n Klicks, Taste je `ticks`/60 s gedrückt; wartet ≤ 4 Ticks, bis das System die Zeigerposition übernommen hat; Loslassen im Time-Manager-Task |
+| `SITE BUTTON DOWN\|UP` | Maustaste halten/lösen (Ziehen: `MOUSE` dazwischen) |
+| `SITE KEY code [char] [mods]` | keyDown+keyUp-Event (mods: cmd 256, shift 512, option 2048, control 4096); `char` 0 = aus dem Tastaturlayout (`KeyTranslate`) |
+| `SITE KEYDOWN code [char] [mods]` / `KEYUP …` | Taste halten/lösen; Modifier (Codes 54–63) ändern nur die `KeyMap`, andere Tasten posten zusätzlich ein Event |
 | `SITE TYPE text` | Text tippen (US-Keycodes, 1 Zeichen alle 2 Ticks) |
 | `SITE INFO` | `system= machine= cpu= clock_mhz= ram_mb= opentransport= screen= volume=…` |
 | `SITE FLUSH` | alle Volumes flushen |
@@ -50,10 +51,67 @@ ABOR STAT HELP SITE`. Kein aktiver Modus (`PORT` → 502).
 | `SITE UPDATE pfad` | ersetzt den Agent durch die App unter `pfad` und startet sie (alte Kopie: `MacDbgAgent.old`) |
 | `SITE PROJECT` | aktuelles Projekt: `name= dir= app= launchappl_port=… <status>` |
 | `SITE PROJECT dir<TAB>app<TAB>name` | Projekt wählen (in `MacDbgAgent Prefs` gespeichert); `dir` = Agent-Pfad, `-` = Agent-Ordner |
+| `SITE PREF key wert` | eine Einstellung ändern und speichern: `pasv_low pasv_high password idle_sleep launchappl_port launchappl_takeover autostart autostart_delay autostart_path` |
+| `SITE AUTOSTART [ON [pfad]\|OFF\|NOW]` | `autostart=on\|off delay=s path=…` — App beim Hochfahren starten (Standard: Projekt-App), `NOW` startet sie sofort |
+| `SITE DBG …` | Debug-Bereich, siehe unten |
+| `SITE REC START\|STOP\|DUMP [ab]` | Eingaben aufnehmen, siehe unten |
 | `SITE VERSION` | `MacDbgAgent <version> build <id> PPC OpenTransport` (`id` = Hash der Agent-Quellen) |
 | `SITE LOG` / `BEEP` / `EXIT` / `HELP` | |
 
 Mehrzeilige Antworten: `200-TITEL`, Zeilen mit führendem Leerzeichen, `200 End`.
+
+### Dateien des Agents (ab 0.3)
+
+`MacDbgAgent Prefs`, `MacDbgProfile` und `MacDbgShot` liegen im
+Preferences-Ordner des Systems, nicht mehr neben dem Agent: Der liegt in
+Startobjekte, und der Finder öffnet beim Hochfahren jedes Dokument dort
+(SimpleText hielt dann die Prefs offen, Änderungen gingen verloren). Der
+Agent verschiebt alte Prefs beim Start und löscht die übrigen Dateien.
+Prefs werden nach jedem Schreiben geflusht (überstehen hartes Ausschalten).
+
+Es läuft immer nur ein Agent: Ein zweiter (z. B. ein übrig gebliebenes
+`MacDbgAgent.old` in Startobjekte) wartet 6 s und beendet sich, wenn der
+ältere Prozess dann noch läuft. Bei einem Update beendet sich der alte
+Agent vorher selbst. `MacDbgAgent.old` wird 10 s nach dem Start gelöscht.
+
+### Debug-Bereich (`SITE DBG`, ab 0.3)
+
+Der Agent legt beim ersten Start nach dem Hochfahren einen Speicherblock im
+System-Heap an und meldet ihn als Gestalt `'MDbg'` (Aufbau:
+`client/mdbshared.h`). Apps mit der Client-Bibliothek (`client/macdbg.c`)
+schreiben hinein, der Agent liest — ohne Netzwerkcode in der App. Der Block
+überlebt App-Abstürze und Agent-Updates.
+
+| Befehl | Antwort |
+|---|---|
+| `DBG STATE` | `app= psn= state=none\|running\|exited\|crashed attached= log= checkpoints= mem= vars= prof= cmd=a/b ticks= started= ended=` |
+| `DBG LOG ab` | `200-LOG from= lost=`, Logzeilen ab Byte-Offset `ab`, Schluss `200 next=<offset>` |
+| `DBG CP ab` | Checkpoints `seq tick name` ab Nummer `ab`, Schluss `200 next=` |
+| `DBG MEM ab` | Speicherproben `tick app\|agent partition free maxblock` (je 1 s, höchstens 400 je Abruf), Schluss `200 next=` |
+| `DBG VARS` / `GET name` / `SET name wert` | registrierte Variablen (`MDB_VAR`) |
+| `DBG CMD text` | `200 SEQ N` — Befehl an den `MDB_SetCommandHandler` der App |
+| `DBG RESULT N` | `200 PENDING` oder `200-RESULT N <code>`, Antworttext, `200 End` |
+| `DBG PROF ON\|OFF\|DUMP` | Profiler; `DUMP` schreibt `MacDbgProfile` und meldet den Pfad |
+| `DBG CLEAR` | Log/Checkpoints/Speicher leeren |
+
+Absturzerkennung: `state=running`, aber der Prozess existiert nicht mehr →
+`crashed`. Sauberes Ende über `MDB_Shutdown` (auch per `atexit`).
+
+`MacDbgProfile` (Text): Kopfzeile
+`# MacDbgProfile app= anchor=<&MDB_Init> dropped= ticks= tb0= us0= tb1= us1=`,
+dann `F fn calls incl self` und `E caller callee calls incl`. 64-Bit-Werte
+als `hi:lo` hex (`tb`: PowerPC-Timebase, `us`: Microseconds zur Eichung);
+`fn` sind Laufzeitadressen von Transition-Vektoren, der Host rechnet sie mit
+`anchor` auf die XCOFF-Symbole zurück.
+
+### Eingabe-Recorder (`SITE REC`, ab 0.3)
+
+Ein Time-Manager-Task tastet mit 100 Hz Maus (`0x830`), Taste (`MBState`)
+und `KeyMap` ab und liest zusätzlich keyDown-Events aus der Event-Queue
+(Tastendrücke kürzer als eine Abtastung). `REC DUMP ab` liefert
+`tick type code h v` (type 1 move, 2 down, 3 up, 4 keydown, 5 keyup); der
+Host macht daraus ein Skript (`click`, `key`, `keydown`/`keyup` …). Die
+Aufnahme sieht nur echte Eingaben, nicht die synthetischen der SITE-Befehle.
 
 ### MDSH-Bildformat (SITE SHOT)
 

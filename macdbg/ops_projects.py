@@ -220,10 +220,39 @@ def op_project_status(project=None):
                                     if (e := listing.get(name)) else None)
                              for name in [p["app"], *p["logs"]]}
             out["agent_project"] = a.site("PROJECT")
+            try:
+                out["autostart"] = a.site("AUTOSTART")
+            except ftplib.error_perm:
+                pass  # agent < 0.3
             out["running"] = [line.strip() for line in a.site("PS").splitlines()
                               if line.rstrip().endswith(" " + p["app"])]
     except (OSError, ftplib.Error, EOFError) as error:
         out["agent_error"] = str(error)
+    return out
+
+
+@op("projects", "Start the project's app automatically when the Mac boots (the agent, itself a "
+    "Startup Item, launches it after `delay` seconds, with crash detection; agent restarts and "
+    "updates do not relaunch it). enabled=false turns it off; now=true launches it right away "
+    "to try the setting.", project=PROJECT,
+    enabled=Param(bool, True, "on or off"), delay=Param(int, None, "seconds after boot (default 10)"),
+    path=Param(str, None, "other app than <mac_dir>/<app> (agent path)"),
+    now=Param(bool, False, "also launch it now"))
+def op_project_autostart(project=None, enabled=True, delay=None, path=None, now=False):
+    p = _project(project, need_mac_dir=enabled and not path)
+    t = _target(p["target"])
+    if not _has(t, "agent"):
+        raise OpError(f"target {t['id']} has no agent (autostart needs MacDbgAgent)")
+    out = {"project": p["id"], "target": t["id"], "agent_update": _auto_update(t)}
+    with agent(t) as a:
+        if delay is not None:
+            a.site(f"PREF autostart_delay {int(delay)}")
+        if enabled:
+            out["agent"] = a.site(f"AUTOSTART ON {path or _rpath(p, p['app'])}")
+        else:
+            out["agent"] = a.site("AUTOSTART OFF")
+        if now:
+            out["launched"] = a.site("AUTOSTART NOW")
     return out
 
 
@@ -260,6 +289,60 @@ def _collect_logs(t, p, run_id, progress=None) -> dict:
     return out
 
 
+def launch_project(t, p, binary, method="agent", keep_logs=False, launch=True):
+    """Select the project on the agent, quit a running copy, clean logs,
+    upload the build and launch it. Returns (SITE PROJECT reply, psn)."""
+    psn = None
+    with agent(t) as a:
+        a.root = ""
+        selected = a.site(_site_project(p))
+        running = _app_psns(a, p["app"])
+        for old in running:
+            a.site(f"QUITAPP {old}")
+            try:  # apps with the client lib also quit through the debug channel
+                st = dict(x.split("=", 1) for x in a.site("DBG STATE").split() if "=" in x)
+                if st.get("psn") == old and st.get("state") == "running":
+                    a.site("DBG CMD quit")
+            except ftplib.error_perm:
+                pass
+        for _ in range(20 if running else 0):
+            time.sleep(1)
+            if not _app_psns(a, p["app"]):
+                break
+        else:
+            if running:
+                raise OpError(f"{p['app']} is still running after quit request ({running})")
+        if not keep_logs:
+            for name in p["clean"]:
+                try:
+                    a.delete(_rpath(p, name))
+                except ftplib.error_perm:
+                    pass
+        if method == "agent":
+            with open(binary, "rb") as handle:
+                blob = handle.read()
+            a.put(blob, _rpath(p, p["app"]), fork="MACB")
+            if launch:
+                psn = a.site(f"LAUNCH {_rpath(p, p['app'])}").split()[-1]
+    return selected, psn
+
+
+def crash_info(t, psn: str | None = None) -> dict:
+    """What the debug area knows about the attached app (crash, last log
+    lines); with psn only if that process was the attached one."""
+    from . import ops_debug
+    st = ops_debug.safe_state(t)
+    if psn and st.get("psn") != psn:
+        return {}
+    if st.get("state") != "crashed":
+        return {"debug_state": st.get("state")} if st.get("state") else {}
+    try:
+        lines, _, _ = ops_debug.read_log(t, max(0, st.get("log", 0) - 4000))
+    except Exception:  # noqa: BLE001 - best effort
+        lines = []
+    return {"debug_state": "crashed", "app": st.get("app"), "last_log": lines[-40:]}
+
+
 def _watch_run(t, p, run_id, psn, timeout, progress=None):
     """Job: wait until the app is gone, then fetch its logs into the run."""
     base, start, misses = p.get("repo"), time.time(), 0
@@ -279,16 +362,23 @@ def _watch_run(t, p, run_id, psn, timeout, progress=None):
             if progress:
                 progress(f"agent not answering ({misses})")
             if misses >= 10:
-                result = "agent unreachable (crash or freeze?)"
+                result = "freeze (agent unreachable)"
+                extra = {}
+                if p.get("auto_power_cycle") or t.get("power", {}).get("auto"):
+                    from . import ops_test
+                    extra["power_cycle"] = ops_test.power_cycle(t, progress=progress)
                 runs.update(run_id, base, result=result, seconds=round(time.time() - start),
-                            ended=time.strftime("%Y-%m-%dT%H:%M:%S"))
-                return {"result": result}
+                            ended=time.strftime("%Y-%m-%dT%H:%M:%S"), **extra)
+                return {"result": result, **extra}
         time.sleep(3)
+    crash = crash_info(t, psn) if result == "exited" else {}
+    if crash.get("debug_state") == "crashed":
+        result = "crashed"
     logs = _collect_logs(t, p, run_id, progress) if p["logs"] else {}
     record = runs.update(run_id, base, result=result, seconds=round(time.time() - start),
                          ended=time.strftime("%Y-%m-%dT%H:%M:%S"),
-                         artifacts=[v["local"] for v in logs.values() if v])
-    return {"result": record["result"], "seconds": record["seconds"], "logs": logs}
+                         artifacts=[v["local"] for v in logs.values() if v], crash=crash or None)
+    return {"result": record["result"], "seconds": record["seconds"], "logs": logs, **crash}
 
 
 def _launchappl_project(t, p, binary, run_id, progress=None):
@@ -324,31 +414,7 @@ def op_project_run(project=None, binary=None, method=None, timeout=0.0, wait=0.0
     method = method or p["launch"]
     out = {"project": p["id"], "target": t["id"], "method": method}
     out["agent_update"] = _auto_update(t)
-    with agent(t) as a:
-        a.root = ""
-        out["agent"] = a.site(_site_project(p))
-        running = _app_psns(a, p["app"])
-        for psn in running:
-            a.site(f"QUITAPP {psn}")
-        for _ in range(20 if running else 0):
-            time.sleep(1)
-            if not _app_psns(a, p["app"]):
-                break
-        else:
-            if running:
-                raise OpError(f"{p['app']} is still running after quit request ({running})")
-        if not keep_logs:
-            for name in p["clean"]:
-                try:
-                    a.delete(_rpath(p, name))
-                except ftplib.error_perm:
-                    pass
-        if method == "agent":
-            with open(binary, "rb") as handle:
-                blob = handle.read()
-            a.put(blob, _rpath(p, p["app"]), fork="MACB")
-            reply = a.site(f"LAUNCH {_rpath(p, p['app'])}")
-            psn = reply.split()[-1]
+    out["agent"], psn = launch_project(t, p, binary, method, keep_logs)
     record = runs.new_run(t, f"project-{method}", binary, base=p.get("repo"), project=p["id"],
                           app=_rpath(p, p["app"]))
     if method == "agent":

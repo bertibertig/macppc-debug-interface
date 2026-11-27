@@ -9,7 +9,7 @@
 #include <OpenTransportProviders.h>
 #include <Processes.h>
 
-#define AGENT_VERSION "0.2.0"
+#define AGENT_VERSION "0.3.0"
 #ifndef AGENT_BUILD
 #define AGENT_BUILD "dev"
 #endif
@@ -19,6 +19,8 @@
 #define OUT_SIZE 16384
 #define XFER_SIZE 16384
 #define PATH_MAX_LEN 256
+
+typedef void (*ReplyFn)(void *ctx, const char *text);
 
 /* ---- prefs ---- */
 typedef struct {
@@ -30,7 +32,12 @@ typedef struct {
     char projectDir[PATH_MAX_LEN];  /* FTP path of the selected project ("" = agent folder) */
     char projectApp[64];            /* name LaunchAPPL uploads get ("" = Retro68App) */
     char projectName[64];
+    int launchapplTakeover;         /* quit a LaunchAPPLServer holding the port */
+    int autostart;                  /* launch the project app when the Mac boots */
+    long autostartDelay;            /* seconds after the agent started */
+    char autostartPath[PATH_MAX_LEN]; /* "" = project_dir/project_app */
 } Prefs;
+int SetPref(const char *key, const char *value); /* main.c: 0 = unknown key */
 extern Prefs gPrefs;
 void SavePrefs(void);
 
@@ -39,6 +46,11 @@ extern int gQuit;
 extern unsigned long gQuietUntil;
 extern short gAppVRef;  /* agent's own folder */
 extern long gAppDirID;
+/* Prefs, profile dumps, screenshots: the system Preferences folder. Not the
+   agent's folder - that is Startup Items, and the Finder opens every
+   document there at boot (SimpleText would then hold the prefs open). */
+extern short gDataVRef;
+extern long gDataDirID;
 extern char gStatusLine[128];
 extern int gTransferring;
 
@@ -71,6 +83,18 @@ int LaunchBusy(void);
 void LaunchShutdown(void);
 const char *LaunchStatus(void);
 
+/* ---- dbg.c: shared debug area (client/mdbshared.h), crash/memory watch,
+   input recorder ---- */
+int DbgInit(void); /* 1 = new area: first agent start since boot */
+void DbgIdle(void);
+void DbgShutdown(void);
+void AgentLaunch(const char *path, ReplyFn reply, void *ctx); /* site.c: "200 PSN ..." or "550 ..." */
+const char *AutostartPath(void); /* main.c: resolved app path, "" = none */
+void DbgWatch(const ProcessSerialNumber *psn, const char *name); /* app launched by the agent */
+int DbgBusy(void);
+void DbgCommand(const char *verb, const char *args, ReplyFn reply, void *ctx);
+const char *DbgStatus(void);
+
 /* ---- fs.c ---- */
 enum { FORK_DATA = 0, FORK_RSRC = 1, FORK_MACB = 2 };
 /* Normalizes `arg` relative to `cwd` into an absolute FTP path. */
@@ -89,11 +113,11 @@ void MacDateString(unsigned long secs, int mlsd, char *out);
 
 /* ---- site.c ---- */
 /* Handles SITE <args>; writes the full reply (with codes) via `reply`. */
-typedef void (*ReplyFn)(void *ctx, const char *text);
 void SiteCommand(const char *args, const char *cwd, ReplyFn reply, void *ctx, int *forkMode);
 void SiteIdle(void);
 int SiteBusy(void);
 void SiteShutdown(void);
+OSErr AgentQuitProcess(const ProcessSerialNumber *psn); /* Apple Event quit */
 /* Replaces the running agent with the app at newSpec and restarts. */
 OSErr AgentStartUpdate(FSSpec newSpec);
 

@@ -254,7 +254,7 @@ static void Ps(ReplyFn reply, void *ctx)
     reply(ctx, "200 End");
 }
 
-static void Launch(const char *path, ReplyFn reply, void *ctx)
+void AgentLaunch(const char *path, ReplyFn reply, void *ctx)
 {
     FSSpec spec;
     int isRoot;
@@ -275,8 +275,27 @@ static void Launch(const char *path, ReplyFn reply, void *ctx)
         return;
     }
     LogLine("launched %s", path);
+    {
+        const char *leaf = strrchr(path, '/');
+        DbgWatch(&lp.launchProcessSN, leaf ? leaf + 1 : path);
+    }
     snprintf(line, sizeof line, "200 PSN %lu.%lu", lp.launchProcessSN.highLongOfPSN, lp.launchProcessSN.lowLongOfPSN);
     reply(ctx, line);
+}
+
+OSErr AgentQuitProcess(const ProcessSerialNumber *psn)
+{
+    AEAddressDesc target;
+    AppleEvent ae, aeReply;
+    OSErr err = AECreateDesc(typeProcessSerialNumber, psn, sizeof *psn, &target);
+    if (!err) err = AECreateAppleEvent(kCoreEventClass, kAEQuitApplication, &target, kAutoGenerateReturnID,
+                                       kAnyTransactionID, &ae);
+    if (!err) {
+        err = AESend(&ae, &aeReply, kAENoReply, kAENormalPriority, kAEDefaultTimeout, NULL, NULL);
+        AEDisposeDesc(&ae);
+    }
+    AEDisposeDesc(&target);
+    return err;
 }
 
 static void QuitApp(const char *who, ReplyFn reply, void *ctx)
@@ -314,8 +333,8 @@ static void Shot(const char *path, ReplyFn reply, void *ctx)
         if (isRoot) err = bdNamErr;
         snprintf(ftpPath, sizeof ftpPath, "%s", path);
     } else {
-        err = FSMakeFSSpec(gAppVRef, gAppDirID, "\pMacDbgShot", &spec);
-        FsSpecToPath(gAppVRef, gAppDirID, "\pMacDbgShot", ftpPath);
+        err = FSMakeFSSpec(gDataVRef, gDataDirID, "\pMacDbgShot", &spec);
+        FsSpecToPath(gDataVRef, gDataDirID, "\pMacDbgShot", ftpPath);
     }
     if (err && err != fnfErr) { snprintf(line, sizeof line, "550 %s", FsErr(err)); reply(ctx, line); return; }
     FSpDelete(&spec);
@@ -424,8 +443,18 @@ static void MoveMouse(short x, short y)
     *(volatile unsigned char *)0x8CE = *(volatile unsigned char *)0x8CF; /* CrsrNew = CrsrCouple */
 }
 
+/* Character for a virtual key code with the current keyboard layout. */
+static unsigned char CharFor(short code, short mods)
+{
+    static UInt32 state;
+    Ptr kchr = (Ptr)GetScriptManagerVariable(smKCHRCache);
+    if (!kchr) return 0;
+    return KeyTranslate(kchr, (code & 0x7F) | (mods & 0xFF00), &state) & 0xFF;
+}
+
 static void PostKey(EventKind kind, short code, unsigned char ch, short mods)
 {
+    if (!ch) ch = CharFor(code, mods);
     EvQElPtr qel = NULL;
     if (PPostEvent(kind, ((unsigned long)code << 8) | ch, &qel) == noErr && qel) qel->evtQModifiers = mods;
 }
@@ -549,23 +578,40 @@ static void SetType(const char *args, ReplyFn reply, void *ctx)
 
 OSErr AgentStartUpdate(FSSpec newSpec)
 {
-    FSSpec self, old, folder;
-    Str255 selfName;
+    /* The running file comes from the Process Manager, not from its name: after
+       a crash the catalog can be older than the last update, so the agent may
+       be running as "MacDbgAgent.old". */
+    ProcessSerialNumber me = {0, kCurrentProcess};
+    ProcessInfoRec info;
+    FSSpec self, other, folder;
+    Str255 canonical;
     OSErr err;
-    StringPtr cur = LMGetCurApName();
-    memcpy(selfName, cur, cur[0] + 1);
-    err = FSMakeFSSpec(gAppVRef, gAppDirID, selfName, &self);
-    if (!err && (newSpec.vRefNum != gAppVRef || newSpec.parID != gAppDirID)) {
-        err = FSMakeFSSpec(gAppVRef, gAppDirID, "\p", &folder);
+    memset(&info, 0, sizeof info);
+    info.processInfoLength = sizeof info;
+    info.processAppSpec = &self;
+    err = GetProcessInformation(&me, &info);
+    if (err) return err;
+    if (EqualString(self.name, "\pMacDbgAgent.old", false, true)) memcpy(canonical, "\pMacDbgAgent", 12);
+    else memcpy(canonical, self.name, self.name[0] + 1);
+    if (newSpec.vRefNum != self.vRefNum || newSpec.parID != self.parID) {
+        /* a leftover from an interrupted update would block the move */
+        if (FSMakeFSSpec(self.vRefNum, self.parID, newSpec.name, &other) == noErr) FSpDelete(&other);
+        err = FSMakeFSSpec(self.vRefNum, self.parID, "\p", &folder);
         if (!err) err = FSpCatMove(&newSpec, &folder);
-        newSpec.parID = gAppDirID;
+        newSpec.vRefNum = self.vRefNum;
+        newSpec.parID = self.parID;
+        if (err) return err;
     }
-    if (!err) {
-        if (FSMakeFSSpec(gAppVRef, gAppDirID, "\pMacDbgAgent.old", &old) == noErr) FSpDelete(&old);
+    if (!EqualString(self.name, "\pMacDbgAgent.old", false, true)) {
+        if (FSMakeFSSpec(self.vRefNum, self.parID, "\pMacDbgAgent.old", &other) == noErr) FSpDelete(&other);
         err = FSpRename(&self, "\pMacDbgAgent.old");
+        if (err) return err;
     }
-    if (!err) err = FSpRename(&newSpec, selfName);
-    if (!err) err = FSMakeFSSpec(gAppVRef, gAppDirID, selfName, &gUpdateSpec);
+    /* a stale file under the canonical name (not running) */
+    if (FSMakeFSSpec(self.vRefNum, self.parID, canonical, &other) == noErr) FSpDelete(&other);
+    err = FSpRename(&newSpec, canonical);
+    if (!err) err = FSMakeFSSpec(self.vRefNum, self.parID, canonical, &gUpdateSpec);
+    FlushVol(NULL, self.vRefNum); /* survive a hard power-off right after */
     if (err) return err;
     LogLine("updating: restarting as new version");
     gPendingAction = 4;
@@ -595,6 +641,11 @@ static const char *kHelp[] = {
     "RESTART YES / SHUTDOWN YES",
     "UPDATE path              replace this agent with the app at path and restart it",
     "PROJECT [dir<TAB>app<TAB>name]  show/select the project folder for LaunchAPPL uploads",
+    "DBG STATE|LOG|CP|MEM|VARS|GET|SET|CMD|RESULT|PROF|CLEAR  debug area of apps using the client lib",
+    "BUTTON DOWN|UP  hold/release the mouse button (drags)",
+    "REC START|STOP|DUMP [from]  record mouse/button/keys at 100 Hz",
+    "PREF key value  change a setting (MacDbgAgent Prefs)",
+    "AUTOSTART [ON [path]|OFF|NOW]  launch the project app when the Mac boots",
     "LOG / VERSION / BEEP / EXIT",
     NULL};
 
@@ -630,7 +681,7 @@ void SiteCommand(const char *args, const char *cwd, ReplyFn reply, void *ctx, in
         Ps(reply, ctx);
     } else if (!strcmp(verb, "LAUNCH")) {
         FsJoin(cwd, rest, path);
-        Launch(path, reply, ctx);
+        AgentLaunch(path, reply, ctx);
     } else if (!strcmp(verb, "QUITAPP")) {
         QuitApp(rest, reply, ctx);
     } else if (!strcmp(verb, "FRONT")) {
@@ -650,6 +701,11 @@ void SiteCommand(const char *args, const char *cwd, ReplyFn reply, void *ctx, in
         if (sscanf(rest, "%d %d %d %d", &x, &y, &ticks, &count) < 2) { reply(ctx, "501 CLICK x y [ticks] [count]"); return; }
         if (gUpArmed) { reply(ctx, "450 previous click still running"); return; }
         MoveMouse(x, y);
+        {   /* the button event takes the position the OS has applied (VBL), not ours */
+            unsigned long until = TickCount() + 4;
+            Point now;
+            do { now = *(volatile Point *)0x830; } while ((now.h != x || now.v != y) && TickCount() < until);
+        }
         gUpDevice = CursorDevice();
         gClickHoldMs = (ticks > 0 ? ticks : 1) * 1000L / 60;
         gClicksLeft = count > 1 ? (count > 5 ? 4 : count - 1) : 0;
@@ -663,9 +719,11 @@ void SiteCommand(const char *args, const char *cwd, ReplyFn reply, void *ctx, in
         PostKey(keyUp, code, ch, mods);
         reply(ctx, "200 OK");
     } else if (!strcmp(verb, "KEYDOWN") || !strcmp(verb, "KEYUP")) {
-        int code = atoi(rest), down = !strcmp(verb, "KEYDOWN");
+        int code = 0, ch = 0, mods = 0, down = !strcmp(verb, "KEYDOWN");
+        sscanf(rest, "%d %d %d", &code, &ch, &mods);
         SetKeyMapBit(code, down);
-        PostKey(down ? keyDown : keyUp, code, 0, 0);
+        /* modifier keys only change the KeyMap, like real hardware */
+        if (code < 54 || code > 63) PostKey(down ? keyDown : keyUp, code, ch, mods);
         reply(ctx, "200 OK");
     } else if (!strcmp(verb, "TYPE")) {
         int n = strlen(rest);
@@ -720,6 +778,43 @@ void SiteCommand(const char *args, const char *cwd, ReplyFn reply, void *ctx, in
         if (!err) err = AgentStartUpdate(newSpec);
         if (err) { snprintf(line, sizeof line, "550 update failed: %s (%d)", FsErr(err), err); reply(ctx, line); return; }
         reply(ctx, "200 restarting with the new agent (old copy: MacDbgAgent.old)");
+    } else if (!strcmp(verb, "BUTTON")) {
+        /* BUTTON DOWN|UP: hold/release for drags (MOUSE moves in between) */
+        int down = !strcasecmp(rest, "DOWN");
+        if (!down && strcasecmp(rest, "UP")) { reply(ctx, "501 BUTTON DOWN|UP"); return; }
+        gUpDevice = CursorDevice();
+        PressButton(down);
+        reply(ctx, "200 OK");
+    } else if (!strcmp(verb, "DBG") || !strcmp(verb, "REC")) {
+        DbgCommand(verb, rest, reply, ctx);
+    } else if (!strcmp(verb, "AUTOSTART")) {
+        /* AUTOSTART [ON [path]|OFF|NOW]: launch an app when the Mac boots
+           (path default: project_dir/project_app) */
+        if (!strncasecmp(rest, "ON", 2) && (!rest[2] || rest[2] == ' ')) {
+            SetPref("autostart_path", rest[2] ? rest + 3 : "");
+            SetPref("autostart", "1");
+        } else if (!strcasecmp(rest, "OFF")) {
+            SetPref("autostart", "0");
+        } else if (!strcasecmp(rest, "NOW")) {
+            if (!AutostartPath()[0]) { reply(ctx, "550 no autostart path and no project app"); return; }
+            AgentLaunch(AutostartPath(), reply, ctx);
+            return;
+        } else if (rest[0]) {
+            reply(ctx, "501 AUTOSTART [ON [path]|OFF|NOW]");
+            return;
+        }
+        snprintf(line, sizeof line, "200 autostart=%s delay=%ld path=%s", gPrefs.autostart ? "on" : "off",
+                 gPrefs.autostartDelay, AutostartPath()[0] ? AutostartPath() : "-");
+        reply(ctx, line);
+    } else if (!strcmp(verb, "PREF")) {
+        char key[32] = "", *value = strchr(rest, ' ');
+        snprintf(key, sizeof key, "%.*s", value ? (int)(value - rest) : (int)strlen(rest), rest);
+        if (!value || !SetPref(key, value + 1)) {
+            reply(ctx, "501 PREF pasv_low|pasv_high|password|idle_sleep|launchappl_port|launchappl_takeover|autostart|autostart_delay|autostart_path value");
+        } else {
+            snprintf(line, sizeof line, "200 %s set (port changes need a restart)", key);
+            reply(ctx, line);
+        }
     } else if (!strcmp(verb, "PROJECT")) {
         /* PROJECT                      -> show
            PROJECT dir|- [app] [name]   -> select (dir "-" = agent folder) */

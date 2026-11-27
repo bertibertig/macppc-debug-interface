@@ -156,6 +156,11 @@ static void ForkDone(void)
         return;
     }
     gPSN = lp.launchProcessSN;
+    {
+        char cname[64];
+        PToC(gApp.name, cname);
+        DbgWatch(&gPSN, cname);
+    }
     gStarted = TickCount();
     gNextPoll = TickCount() + 30;
     gState = L_RUN;
@@ -226,6 +231,23 @@ static void FinishRun(void)
     DisposeHandle(out);
 }
 
+/* launchappl_takeover=1: ask a running LaunchAPPLServer (creator R68L)
+   to quit so the agent gets the port. */
+static int TakeOver(void)
+{
+    ProcessSerialNumber psn = {0, kNoProcess};
+    while (GetNextProcess(&psn) == noErr) {
+        ProcessInfoRec info;
+        memset(&info, 0, sizeof info);
+        info.processInfoLength = sizeof info;
+        if (GetProcessInformation(&psn, &info) == noErr && info.processSignature == 'R68L') {
+            LogLine("LaunchAPPL: asking LaunchAPPLServer to quit (takeover)");
+            return AgentQuitProcess(&psn) == noErr;
+        }
+    }
+    return 0;
+}
+
 void LaunchIdle(void)
 {
     if (!gPrefs.launchapplPort) { if (strcmp(gStatus, "off")) SetStatus("off"); return; }
@@ -237,6 +259,7 @@ void LaunchIdle(void)
         if (err) {
             NetCloseEp(&gListen);
             gNextTry = TickCount() + 600;
+            if (gPrefs.launchapplTakeover && TakeOver()) gNextTry = TickCount() + 180;
             if (gFailures++ % 30 == 0) LogLine("LaunchAPPL port %u busy (LaunchAPPLServer running?)", gPrefs.launchapplPort);
             SetStatus("port busy");
             return;

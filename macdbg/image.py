@@ -77,3 +77,76 @@ def mdsh_to_png(blob: bytes, path: str) -> tuple[int, int]:
     width, height, rows = decode_mdsh(blob)
     write_png(path, width, height, rows)
     return width, height
+
+
+def read_png(path: str) -> tuple[int, int, list[bytes]]:
+    """8-bit RGB/RGBA/gray PNG -> (width, height, RGB rows). Enough for the
+    reference images macdbg writes (and most others)."""
+    with open(path, "rb") as handle:
+        blob = handle.read()
+    if blob[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError(f"{path}: not a PNG")
+    pos, idat, width = 8, b"", 0
+    while pos < len(blob):
+        length, kind = struct.unpack(">I4s", blob[pos:pos + 8])
+        payload = blob[pos + 8:pos + 8 + length]
+        if kind == b"IHDR":
+            width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", payload)
+            if depth != 8 or interlace or colour not in (0, 2, 4, 6):
+                raise ValueError(f"{path}: unsupported PNG (depth {depth}, colour {colour})")
+        elif kind == b"IDAT":
+            idat += payload
+        pos += 12 + length
+    channels = {0: 1, 2: 3, 4: 2, 6: 4}[colour]
+    raw = zlib.decompress(idat)
+    stride = width * channels
+    rows, prev = [], bytearray(stride)
+    for y in range(height):
+        kind = raw[y * (stride + 1)]
+        line = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride):
+            left = line[i - channels] if i >= channels else 0
+            up = prev[i]
+            corner = prev[i - channels] if i >= channels else 0
+            if kind == 1:
+                line[i] = (line[i] + left) & 255
+            elif kind == 2:
+                line[i] = (line[i] + up) & 255
+            elif kind == 3:
+                line[i] = (line[i] + ((left + up) >> 1)) & 255
+            elif kind == 4:
+                p = left + up - corner
+                pa, pb, pc = abs(p - left), abs(p - up), abs(p - corner)
+                pred = left if pa <= pb and pa <= pc else (up if pb <= pc else corner)
+                line[i] = (line[i] + pred) & 255
+        prev = line
+        if channels == 3:
+            rows.append(bytes(line))
+        elif channels == 4:
+            rows.append(bytes(b for x in range(width) for b in line[x * 4:x * 4 + 3]))
+        else:
+            rows.append(bytes(line[x * channels] for x in range(width) for _ in range(3)))
+    return width, height, rows
+
+
+def compare(rows_a, rows_b, width, height, region=None, threshold=24):
+    """Fraction of pixels in `region` (x, y, w, h) whose channels differ by
+    more than `threshold`, plus diff rows (red = different, grey = same)."""
+    x0, y0, w, h = region or (0, 0, width, height)
+    x1, y1 = min(width, x0 + w), min(height, y0 + h)
+    differing, total, diff_rows = 0, 0, []
+    for y in range(height):
+        a, b = rows_a[y], rows_b[y]
+        out = bytearray(width * 3)
+        for x in range(width):
+            i = x * 3
+            inside = x0 <= x < x1 and y0 <= y < y1
+            bad = inside and (abs(a[i] - b[i]) > threshold or abs(a[i + 1] - b[i + 1]) > threshold
+                              or abs(a[i + 2] - b[i + 2]) > threshold)
+            if inside:
+                total += 1
+                differing += bad
+            grey = (a[i] + a[i + 1] + a[i + 2]) // 6 + (40 if inside else 0)
+            out[i:i + 3] = (255, 0, 0) if bad else (grey, grey, grey)
+        diff_rows.append(bytes(out))
+    return differing / max(total, 1), diff_rows

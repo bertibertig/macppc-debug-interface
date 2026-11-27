@@ -19,6 +19,22 @@
         "port": 21,
         "user": "mac",
         "password": "${CLASSIC_MAC_FTP_PASSWORD}"
+      },
+      "power": {
+        "type": "shelly",
+        "host": "192.168.1.60",
+        "relay": 0,
+        "off_seconds": 5,
+        "boot_seconds": 240,
+        "auto": false
+      },
+      "video": {
+        "input": [
+          "-f",
+          "v4l2",
+          "-i",
+          "/dev/video0"
+        ]
       }
     },
     "pbg3-s4": {
@@ -57,6 +73,21 @@
       },
       "launchappl": {
         "port": 11984
+      },
+      "power": {
+        "type": "command",
+        "off": "tools/emu-os9.sh stop",
+        "on": "tools/emu-os9.sh start",
+        "off_seconds": 3,
+        "boot_seconds": 300
+      },
+      "video": {
+        "input": [
+          "-f",
+          "lavfi",
+          "-i",
+          "testsrc=size=640x480:rate=10"
+        ]
       }
     }
   },
@@ -71,7 +102,17 @@
         "S4PPC-Debug.log",
         "S4AUTOTEST.log"
       ],
-      "launch": "agent"
+      "launch": "agent",
+      "state": [
+        "Saves",
+        "S4 Prefs"
+      ],
+      "matrix": {
+        "pm7600": {
+          "mac_dir": "/Macintosh HD/S4"
+        }
+      },
+      "auto_power_cycle": false
     },
     "selftest": {
       "target": "qemu-922",

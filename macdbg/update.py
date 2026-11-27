@@ -25,6 +25,7 @@ _VERSION = re.compile(r"MacDbgAgent (\S+)(?: build (\S+))?")
 def agent_sources() -> list[str]:
     files = [os.path.join(REPO, "agent", "CMakeLists.txt"), os.path.join(REPO, "agent", "MacDbgAgent.r")]
     files += glob.glob(os.path.join(REPO, "agent", "src", "*.[ch]"))
+    files.append(os.path.join(REPO, "client", "mdbshared.h"))
     return sorted(f for f in files if os.path.isfile(f))
 
 

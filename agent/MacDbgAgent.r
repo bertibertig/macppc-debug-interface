@@ -2,9 +2,9 @@
 #include "MacTypes.r"
 
 resource 'vers' (1) {
-    0x00, 0x20, development, 0x00, verUS,
-    "0.2.0",
-    "0.2.0, macppc-debug-interface"
+    0x00, 0x30, development, 0x00, verUS,
+    "0.3.0",
+    "0.3.0, macppc-debug-interface"
 };
 
 resource 'SIZE' (-1) {

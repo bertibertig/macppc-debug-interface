@@ -2,7 +2,12 @@
 # Boots Mac OS 9 in QEMU (mac99, G3) with MacDbgAgent in Startup Items and
 # the agent's ports forwarded to the host, for testing macdbg without a Mac.
 #
-#   EMU_BASE_IMAGE=/path/to/macos922.img tools/emu-os9.sh [prepare|run|shot FILE|stop]
+#   EMU_BASE_IMAGE=/path/to/macos922.img tools/emu-os9.sh [prepare|run|start|shot FILE|stop|cycle]
+#
+# start runs QEMU detached (log: $WORK_DIR/qemu.log); stop pulls the plug
+# (monitor quit, like a power-off); cycle = stop + start, the power cycle
+# stand-in for tests: {"power": {"type": "command", "off": "tools/emu-os9.sh stop",
+# "on": "tools/emu-os9.sh start"}}. (mac99's system_reset hangs in OpenBIOS.)
 #
 # Agent: 127.0.0.1:12121, passive ports 2122-2129 (same numbers on the host,
 # because PASV announces them), LaunchAPPLServer: 127.0.0.1:11984.
@@ -62,6 +67,10 @@ case "${1:-run}" in
     prepare) prepare ;;
     run) run ;;
     shot) monitor "screendump ${2:?file.ppm}" ;;    # QEMU's own view, independent of the agent
-    stop) monitor "quit" ;;
-    *) echo "usage: $0 [prepare|run|shot FILE.ppm|stop]" >&2; exit 2 ;;
+    start) [[ -f "$WORK" ]] || prepare
+           setsid "$0" run >"$WORK_DIR/qemu.log" 2>&1 < /dev/null &
+           echo "qemu started (pid $!)" ;;
+    stop) [[ -S "$MON" ]] && monitor "quit" || echo "not running" ;;
+    cycle) "$0" stop; sleep 3; "$0" start ;;
+    *) echo "usage: $0 [prepare|run|start|shot FILE.ppm|stop|cycle]" >&2; exit 2 ;;
 esac

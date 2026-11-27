@@ -7,6 +7,7 @@
 #include <Devices.h>
 #include <Dialogs.h>
 #include <Events.h>
+#include <Folders.h>
 #include <Fonts.h>
 #include <Menus.h>
 #include <Quickdraw.h>
@@ -15,8 +16,11 @@
 #include <Windows.h>
 #include <Script.h>
 
-Prefs gPrefs = {2121, 2122, 2129, "", 30, 1984, "", "", ""};
+Prefs gPrefs = {.port = 2121, .pasvLow = 2122, .pasvHigh = 2129, .idleSleep = 30, .launchapplPort = 1984,
+                .autostartDelay = 10};
 int gQuit;
+short gDataVRef;
+long gDataDirID;
 unsigned long gQuietUntil;
 short gAppVRef;
 long gAppDirID;
@@ -45,6 +49,10 @@ static void ParsePrefs(char *text)
             else if (!strcmp(line, "password")) snprintf(gPrefs.password, sizeof gPrefs.password, "%s", v);
             else if (!strcmp(line, "idle_sleep")) gPrefs.idleSleep = atol(v);
             else if (!strcmp(line, "launchappl_port")) gPrefs.launchapplPort = atoi(v);
+            else if (!strcmp(line, "launchappl_takeover")) gPrefs.launchapplTakeover = atoi(v);
+            else if (!strcmp(line, "autostart")) gPrefs.autostart = atoi(v);
+            else if (!strcmp(line, "autostart_delay")) gPrefs.autostartDelay = atol(v);
+            else if (!strcmp(line, "autostart_path")) snprintf(gPrefs.autostartPath, sizeof gPrefs.autostartPath, "%s", v);
             else if (!strcmp(line, "project_dir")) snprintf(gPrefs.projectDir, sizeof gPrefs.projectDir, "%s", v);
             else if (!strcmp(line, "project_app")) snprintf(gPrefs.projectApp, sizeof gPrefs.projectApp, "%s", v);
             else if (!strcmp(line, "project_name")) snprintf(gPrefs.projectName, sizeof gPrefs.projectName, "%s", v);
@@ -52,6 +60,21 @@ static void ParsePrefs(char *text)
         line = strtok(NULL, "\r\n");
     }
     if (gPrefs.pasvHigh < gPrefs.pasvLow) gPrefs.pasvHigh = gPrefs.pasvLow;
+}
+
+const char *AutostartPath(void)
+{
+    static char path[PATH_MAX_LEN + 70];
+    if (gPrefs.autostartPath[0]) return gPrefs.autostartPath;
+    if (!gPrefs.projectDir[0] || !gPrefs.projectApp[0]) return "";
+    snprintf(path, sizeof path, "%s/%s", gPrefs.projectDir, gPrefs.projectApp);
+    return path;
+}
+
+static void AutostartReply(void *ctx, const char *line)
+{
+    (void)ctx;
+    LogLine("autostart: %s", line);
 }
 
 /* Writes all settings back (also used by SITE PROJECT). */
@@ -70,13 +93,20 @@ void SavePrefs(void)
              "idle_sleep=%ld\r"
              "# LaunchAPPL-compatible listener (Retro68 LaunchAPPL -e tcp), 0 = off\r"
              "launchappl_port=%u\r"
+             "# 1 = quit a running LaunchAPPLServer that holds the port\r"
+             "launchappl_takeover=%d\r"
+             "# 1 = launch the project app (or autostart_path) when the Mac boots\r"
+             "autostart=%d\r"
+             "autostart_delay=%ld\r"
+             "autostart_path=%s\r"
              "# selected project (set by macdbg project_select / SITE PROJECT)\r"
              "project_name=%s\r"
              "project_dir=%s\r"
              "project_app=%s\r",
              gPrefs.port, gPrefs.pasvLow, gPrefs.pasvHigh, gPrefs.password, gPrefs.idleSleep,
-             gPrefs.launchapplPort, gPrefs.projectName, gPrefs.projectDir, gPrefs.projectApp);
-    OSErr err = FSMakeFSSpec(gAppVRef, gAppDirID, "\pMacDbgAgent Prefs", &spec);
+             gPrefs.launchapplPort, gPrefs.launchapplTakeover, gPrefs.autostart, gPrefs.autostartDelay,
+             gPrefs.autostartPath, gPrefs.projectName, gPrefs.projectDir, gPrefs.projectApp);
+    OSErr err = FSMakeFSSpec(gDataVRef, gDataDirID, "\pMacDbgAgent Prefs", &spec);
     if (err == fnfErr) err = FSpCreate(&spec, 'ttxt', 'TEXT', smSystemScript);
     if (err && err != fnfErr) return;
     if (FSpOpenDF(&spec, fsRdWrPerm, &ref) != noErr) return;
@@ -84,13 +114,36 @@ void SavePrefs(void)
     SetEOF(ref, 0);
     FSWrite(ref, &count, text);
     FSClose(ref);
+    FlushVol(NULL, gDataVRef); /* settings must survive a power cycle */
+}
+
+/* SITE PREF key value: changes one setting and saves the prefs. */
+int SetPref(const char *key, const char *value)
+{
+    static const char *keys[] = {"pasv_low", "pasv_high", "password", "idle_sleep", "launchappl_port",
+                                 "launchappl_takeover", "autostart", "autostart_delay", "autostart_path", NULL};
+    char line[320];
+    for (int i = 0; keys[i]; i++) {
+        if (strcmp(keys[i], key)) continue;
+        snprintf(line, sizeof line, "%s=%s", key, value);
+        ParsePrefs(line);
+        SavePrefs();
+        return 1;
+    }
+    return 0;
 }
 
 static void LoadPrefs(void)
 {
     FSSpec spec;
     short ref;
-    OSErr err = FSMakeFSSpec(gAppVRef, gAppDirID, "\pMacDbgAgent Prefs", &spec);
+    OSErr err = FSMakeFSSpec(gDataVRef, gDataDirID, "\pMacDbgAgent Prefs", &spec);
+    int moved = 0;
+    if (err == fnfErr && (gDataVRef != gAppVRef || gDataDirID != gAppDirID) &&
+        FSMakeFSSpec(gAppVRef, gAppDirID, "\pMacDbgAgent Prefs", &spec) == noErr) {
+        err = noErr; /* prefs of agent <= 0.2 beside the agent: read, then move */
+        moved = 1;
+    }
     if (err == fnfErr) {
         SavePrefs();
         LogLine("wrote default prefs");
@@ -102,10 +155,11 @@ static void LoadPrefs(void)
     FSRead(ref, &count, text);
     FSClose(ref);
     text[count] = 0;
-    int complete = strstr(text, "launchappl_port=") != NULL;
+    int complete = strstr(text, "autostart_path=") != NULL;
     ParsePrefs(text);
     /* prefs from 0.1 lack the new keys: write them so they can be edited */
-    if (!complete) SavePrefs();
+    if (!complete || moved) SavePrefs();
+    if (moved) LogLine("prefs moved to the Preferences folder");
 }
 
 /* ------------------------------------------------------------- window/UI */
@@ -129,9 +183,9 @@ static void Draw(void)
     TextFace(bold);
     DrawString(p);
     TextFace(normal);
-    snprintf(line, sizeof line, "Project: %s  %s  LaunchAPPL: %s",
+    snprintf(line, sizeof line, "Project: %s  %s  LaunchAPPL: %s  %s",
              gPrefs.projectName[0] ? gPrefs.projectName : "-",
-             gPrefs.projectDir[0] ? gPrefs.projectDir : "(agent folder)", LaunchStatus());
+             gPrefs.projectDir[0] ? gPrefs.projectDir : "(agent folder)", LaunchStatus(), DbgStatus());
     CToP(line, p);
     MoveTo(6, 27);
     DrawString(p);
@@ -219,10 +273,74 @@ static void HandleEvent(EventRecord *ev)
 
 static long SleepTicks(void)
 {
-    if (gTransferring || SiteBusy() || LaunchBusy() == 1) return 0;
+    if (gTransferring || SiteBusy() || LaunchBusy() == 1 || DbgBusy()) return 0;
     if (TickCount() < gQuietUntil) return 120;
     if (NetSessionCount()) return 3;
     return gPrefs.idleSleep > 0 ? gPrefs.idleSleep : 30;
+}
+
+/* An older agent still running (another copy in Startup Items, e.g. a
+   leftover "MacDbgAgent.old" after a power-off)? Wait a few seconds - an
+   agent that just started us as its update quits by itself - then leave
+   the field to the older one. Returns 1 when this copy should quit. */
+static int OtherAgentRunning(void)
+{
+    ProcessSerialNumber me = {0, kCurrentProcess}, psn;
+    GetCurrentProcess(&me);
+    unsigned long until = TickCount() + 6 * 60;
+    for (;;) {
+        int older = 0;
+        psn.highLongOfPSN = 0;
+        psn.lowLongOfPSN = kNoProcess;
+        while (GetNextProcess(&psn) == noErr) {
+            ProcessInfoRec info;
+            Boolean same;
+            memset(&info, 0, sizeof info);
+            info.processInfoLength = sizeof info;
+            if (SameProcess(&psn, &me, &same) == noErr && same) continue;
+            if (GetProcessInformation(&psn, &info) == noErr && info.processSignature == 'MDbA' &&
+                (psn.highLongOfPSN < me.highLongOfPSN ||
+                 (psn.highLongOfPSN == me.highLongOfPSN && psn.lowLongOfPSN < me.lowLongOfPSN)))
+                older = 1;
+        }
+        if (!older) return 0;
+        if (TickCount() > until) return 1;
+        EventRecord ev;
+        WaitNextEvent(0, &ev, 30, NULL);
+    }
+}
+
+/* Agent <= 0.2 kept its prefs, profile dumps and screenshots beside itself,
+   in Startup Items, where the Finder opens them at boot. Move the prefs to the
+   Preferences folder (unless one is there already), delete the rest. */
+static void MoveLegacyFiles(void)
+{
+    static const unsigned char *names[] = {"\pMacDbgAgent Prefs", "\pMacDbgProfile", "\pMacDbgShot"};
+    FSSpec spec, dest, folder;
+    if (gDataVRef == gAppVRef && gDataDirID == gAppDirID) return;
+    for (int i = 0; i < 3; i++) {
+        if (FSMakeFSSpec(gAppVRef, gAppDirID, names[i], &spec) != noErr) continue;
+        if (i == 0 && gDataVRef == gAppVRef && FSMakeFSSpec(gDataVRef, gDataDirID, names[i], &dest) == fnfErr &&
+            FSMakeFSSpec(gDataVRef, gDataDirID, "\p", &folder) == noErr && FSpCatMove(&spec, &folder) == noErr)
+            continue;
+        FSpDelete(&spec);
+    }
+}
+
+/* After an update the previous copy lingers as "MacDbgAgent.old". */
+static void DeleteOldCopy(void)
+{
+    ProcessSerialNumber me = {0, kCurrentProcess};
+    ProcessInfoRec info;
+    FSSpec self, old;
+    memset(&info, 0, sizeof info);
+    info.processInfoLength = sizeof info;
+    info.processAppSpec = &self;
+    if (GetProcessInformation(&me, &info) != noErr) return;
+    if (EqualString(self.name, "\pMacDbgAgent.old", false, true)) return;
+    if (FSMakeFSSpec(self.vRefNum, self.parID, "\pMacDbgAgent.old", &old) == noErr && FSpDelete(&old) == noErr)
+        LogLine("removed MacDbgAgent.old");
+    MoveLegacyFiles(); /* again: busy at startup if SimpleText had them open */
 }
 
 int main(void)
@@ -236,6 +354,8 @@ int main(void)
     InitCursor();
     MaxApplZone();
     for (int i = 0; i < 8; i++) MoreMasters();
+
+    if (OtherAgentRunning()) return 0; /* before any window or port */
 
     AEInstallEventHandler(kCoreEventClass, kAEQuitApplication, NewAEEventHandlerUPP(QuitHandler), 0, false);
     AEInstallEventHandler(kCoreEventClass, kAEOpenApplication, NewAEEventHandlerUPP(NoopHandler), 0, false);
@@ -253,6 +373,10 @@ int main(void)
             gAppVRef = spec.vRefNum;
             gAppDirID = spec.parID;
         }
+        gDataVRef = gAppVRef;
+        gDataDirID = gAppDirID;
+        FindFolder(kOnSystemDisk, kPreferencesFolderType, kCreateFolder, &gDataVRef, &gDataDirID);
+        MoveLegacyFiles(); /* now, before the Finder opens them as Startup Items */
     }
 
     SetupMenus();
@@ -262,6 +386,11 @@ int main(void)
 
     LoadPrefs();
     LogLine("MacDbgAgent %s starting", AGENT_VERSION);
+    unsigned long autostartAt = 0, cleanupAt = TickCount() + 10 * 60;
+    if (DbgInit() && gPrefs.autostart) { /* boot, not an agent restart/update */
+        autostartAt = TickCount() + (unsigned long)gPrefs.autostartDelay * 60;
+        LogLine("autostart of %s in %ld s", AutostartPath(), gPrefs.autostartDelay);
+    }
     if (NetInit() != noErr) LogLine("network unavailable: check TCP/IP control panel, then restart the agent");
 
     while (!gQuit) {
@@ -270,6 +399,15 @@ int main(void)
         NetIdle();
         LaunchIdle();
         SiteIdle();
+        DbgIdle();
+        if (cleanupAt && TickCount() >= cleanupAt) {
+            cleanupAt = 0;
+            DeleteOldCopy();
+        }
+        if (autostartAt && TickCount() >= autostartAt) {
+            autostartAt = 0;
+            if (gPrefs.autostart && AutostartPath()[0]) AgentLaunch(AutostartPath(), AutostartReply, NULL);
+        }
         if (gDirty && TickCount() - gLastDraw > 20) {
             GrafPtr old;
             GetPort(&old);
@@ -281,6 +419,7 @@ int main(void)
         }
     }
     SiteShutdown();
+    DbgShutdown();
     LaunchShutdown();
     NetShutdown();
     return 0;

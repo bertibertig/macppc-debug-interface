@@ -76,13 +76,15 @@ def _has(t, backend):
 
 
 @contextlib.contextmanager
-def agent(t):
+def agent(t, probe=False):
+    """probe=True: one short attempt (freeze detection) instead of patient retries."""
     if not _has(t, "agent"):
         raise OpError(f"target {t['id']} has no 'agent' entry")
     a = t["agent"]
     conn = MacFTP(a.get("host", t["host"]), a.get("port", 2121), a.get("user", "macdbg"),
                   a.get("password", ""), a.get("root", t.get("root", "")),
-                  timeout=a.get("timeout", 60))
+                  timeout=8 if probe else a.get("timeout", 60), attempts=1 if probe else 3,
+                  connect_timeout=8 if probe else 10)
     try:
         yield conn
     finally:
@@ -772,3 +774,5 @@ def op_agent_deploy(target=None, method="launchappl", binary=None, remote="/MacD
 
 
 from . import ops_projects  # noqa: E402,F401  (registers project and framework ops)
+from . import ops_debug  # noqa: E402,F401  (debug channel, profiler, input replay)
+from . import ops_test  # noqa: E402,F401  (scenarios, screen compare, state, matrix, video, power)

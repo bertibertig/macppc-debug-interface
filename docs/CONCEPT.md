@@ -362,3 +362,35 @@ Hinweis: Der Retro68-Client nutzt fest Port 1984. Läuft auf dem Mac noch ein
 LaunchAPPLServer, meldet der Agent „port busy“ und versucht es alle 10 s
 erneut — LaunchAPPLServer beenden (oder aus den Startobjekten nehmen), dann
 übernimmt der Agent.
+
+## 9. Stand 0.3 (2026-11-27): Debuggen und Testen
+
+Neu: Debug-Bereich im System-Heap (Gestalt `'MDbg'`) mit Client-Bibliothek
+(`client/`), Profiler (`-finstrument-functions`, Timebase), Speicherverlauf,
+Absturz- und Einfrier-Erkennung, Eingabe-Recorder (Time Manager 100 Hz +
+Event-Queue), Testszenarien mit Erwartungen, Bildvergleich, Spielstände,
+Matrix über mehrere Macs, Video per ffmpeg, Power-Cycle über Steckdose oder
+Befehl, Autostart der Projekt-App, LaunchAPPLServer-Übernahme (Pref).
+
+Erkenntnisse aus den QEMU-Tests:
+
+- Der Finder öffnet beim Hochfahren **jedes Dokument** in Startobjekte.
+  Prefs und Profile neben dem Agent wurden von SimpleText offen gehalten,
+  Änderungen gingen verloren → alle Agent-Dateien liegen jetzt im
+  Preferences-Ordner, und Prefs werden geflusht.
+- Nach hartem Ausschalten direkt nach einem Update lagen `MacDbgAgent` und
+  `MacDbgAgent.old` in Startobjekte, beide starteten → der Agent ist jetzt
+  Einzelinstanz (der jüngere Prozess weicht nach 6 s).
+- Synthetische Klicks: Das System übernimmt die neue Zeigerposition erst im
+  nächsten VBL; `SITE CLICK` wartet darauf, sonst traf der erste Klick nach
+  dem Booten die alte Position.
+- Der Recorder sieht nur echte Eingaben; kurze Tastendrücke (< 10 ms in
+  QEMU) fehlen in der `KeyMap` und werden aus der Event-Queue ergänzt. Im
+  selben Abtastschritt werden Modifier vor der Taste gedrückt und nach ihr
+  gelöst.
+- QEMU mac99 hängt bei `system_reset` (OpenBIOS) → Power-Cycle im Emulator
+  durch Beenden und Neustarten (`tools/emu-os9.sh stop|start|cycle`).
+- Ein eingefrorener Mac nimmt in QEMU Verbindungen an, antwortet aber nicht:
+  Szenarien prüfen mit einem kurzen Einzelversuch (8 s) statt der normalen
+  Wiederholungen; Einfrieren → Power-Cycle → Agent zurück in ~2 min.
+

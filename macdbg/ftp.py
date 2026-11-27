@@ -10,6 +10,8 @@ import io
 import os
 import posixpath
 import re
+import socket
+import time
 from dataclasses import dataclass
 
 MONTHS = {m: i for i, m in enumerate(
@@ -80,12 +82,26 @@ class MacFTP:
     """A thin, robust wrapper around ftplib for Mac FTP servers."""
 
     def __init__(self, host: str, port: int = 21, user: str = "", password: str = "",
-                 root: str = "", timeout: float = 60.0, encoding: str = "mac_roman"):
+                 root: str = "", timeout: float = 60.0, encoding: str = "mac_roman", attempts: int = 3,
+                 connect_timeout: float = 10.0):
         self.host, self.port, self.root = host, port, root.rstrip("/")
-        self.ftp = ftplib.FTP(timeout=timeout, encoding=encoding)
-        self.ftp.connect(host, port)
-        self.welcome = self.ftp.getwelcome()
-        self.ftp.login(user or "anonymous", password or "macdbg@")
+        # Connect + login are side-effect free: retry them with a short timeout
+        # (a busy classic Mac or QEMU's user networking sometimes stalls a new
+        # connection), then use the full timeout for the real work.
+        for attempt in range(attempts):
+            self.ftp = ftplib.FTP(timeout=min(timeout, connect_timeout), encoding=encoding)
+            try:
+                self.ftp.connect(host, port)
+                self.welcome = self.ftp.getwelcome()
+                self.ftp.login(user or "anonymous", password or "macdbg@")
+                break
+            except (TimeoutError, socket.timeout, ConnectionResetError, EOFError):
+                self.ftp.close()
+                if attempt == attempts - 1:
+                    raise
+                time.sleep(0.5)
+        self.ftp.sock.settimeout(timeout)
+        self.ftp.timeout = timeout
         self.ftp.set_pasv(True)
         self._features: set[str] | None = None
 
@@ -213,6 +229,10 @@ class MacFTP:
     def site(self, command: str) -> str:
         reply = self.ftp.sendcmd(f"SITE {command}")
         return _strip_reply(reply)
+
+    def site_raw(self, command: str) -> str:
+        """Unprocessed (multi-line) reply, codes included."""
+        return self.ftp.sendcmd(f"SITE {command}")
 
 
 def _strip_reply(reply: str) -> str:
