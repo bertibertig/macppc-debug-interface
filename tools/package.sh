@@ -10,6 +10,7 @@ VERSION=$(sed -n 's/^#define AGENT_VERSION "\(.*\)"/\1/p' "$ROOT/agent/src/agent
 mkdir -p "$ROOT/dist"
 OUT="$ROOT/dist/MacDbgAgent-$VERSION.bin"
 cp "$ROOT/agent/build/MacDbgAgent.bin" "$OUT"
+cp "$ROOT/agent/build/MacDbgAgent.build" "${OUT%.bin}.build"
 PYTHONPATH="$ROOT" python3 - "$OUT" <<'PY'
 import sys
 from macdbg import macbinary

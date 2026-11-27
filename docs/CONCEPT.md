@@ -170,7 +170,60 @@ Designentscheidungen:
 - `extends` erbt und überschreibt (ein Mac, mehrere Projekt-Wurzeln).
 - Fehlt die Datei, liest `macdbg` die bestehende
   `~/.config/classic-mac-hardware/machines.json` (Rumpus + LaunchAPPL) —
-  bestehende Setups laufen sofort; `macdbg targets_import` schreibt sie um.
+  bestehende Setups laufen sofort. Mit `"include_legacy": true` (Standard)
+  werden diese Maschinen auch **unter** eine vorhandene `targets.json`
+  gemischt; `targets_import` legt nur die Hülle an. Passwörter bleiben so in
+  `machines.json` und werden nicht kopiert (auch TUI-Änderungen speichern
+  nur die Abweichungen).
+
+### 2.3a Projekte (ab 0.2)
+
+Ein Port ist ein **Projekt** im selben `targets.json`:
+
+```json
+"projects": {
+  "s4": {"target": "powerbook-g3", "mac_dir": "/Macintosh HD/Spiele/S4",
+         "app": "S4PPC", "repo": "~/Coding/Siedler4-PPC",
+         "build": "retro68/build-german-debug/S4PPC.bin",
+         "logs": ["S4PPC-Debug.log", "S4AUTOTEST.log"], "launch": "agent"}
+}
+```
+
+- Aktuelles Projekt: explizit (`--project`) > `$MACDBG_PROJECT_NAME` > das
+  Projekt, dessen `repo` das Arbeitsverzeichnis enthält > die mit
+  `project_select` gespeicherte Auswahl (`~/.config/macdbg/state.json`).
+  So arbeitet eine Claude-Sitzung im S4-Repo automatisch an S4.
+- `project_select` schickt `SITE PROJECT` an den Agent. Dessen
+  **LaunchAPPL-Listener** (Port 1984) schreibt hochgeladene Apps dann in
+  `mac_dir` unter dem Namen `app` — der unveränderte Retro68-Client
+  (`LaunchAPPL -e tcp`, `make check`) landet im richtigen Spielordner, ohne
+  LaunchAPPLServer-Kopie pro Projekt.
+- `project_run`: Agent ggf. aktualisieren → `SITE PROJECT` → laufende Kopie
+  beenden → alte Logs löschen (`clean`, Standard = `logs`) → Build als
+  MacBinary nach `mac_dir/app` → `LAUNCH` → Job wartet aufs Ende (bzw.
+  meldet „agent unreachable“ nach einem Absturz) → Logs in
+  `<repo>/.macdbg/runs/<run>/`. Mit `launch: launchappl` geht derselbe Lauf
+  über den Listener des Agents (inkl. `out`).
+- `project_status`, `project_logs`, `project_add/edit/remove`, `projects`.
+
+### 2.3b Selbst-Update (ab 0.2)
+
+- Die Build-ID des Agents ist ein Hash seiner Quellen
+  (`python3 -m macdbg.update hash`); `tools/build-agent.sh` kompiliert sie
+  ein (`SITE VERSION` → `MacDbgAgent 0.2.0 build 67697ef2 …`) und legt sie
+  als `MacDbgAgent.build` neben die `.bin`.
+- `status` meldet einen veralteten Agent; `project_select` und
+  `project_run` ersetzen ihn automatisch (`SITE UPDATE`, ~3 s), solange kein
+  Job auf dem Ziel läuft. Abschalten: `"auto_update": false` global oder im
+  `agent`-Eintrag eines Ziels. `agent_update` erzwingt es einzeln.
+- `framework_update`: `git pull --ff-only` (nur mit Upstream und sauberem
+  Baum) → Unit-Tests (bei Fehler Abbruch, nichts wird ausgerollt) → Agent
+  neu bauen → an alle Agent-Ziele, die abweichen (in einem Unterprozess mit
+  dem neuen Host-Code) → hat sich der Host-Code geändert, startet sich der
+  MCP-Server neu (`execv`, sobald kein Aufruf und kein Job läuft; stdin wird
+  ungepuffert gelesen, damit nichts verloren geht; danach
+  `notifications/tools/list_changed`).
+- `framework_version` zeigt Git-Stand, Build-IDs und die Agents der Ziele.
 
 ### 2.4 Läufe und Commits
 
@@ -195,9 +248,15 @@ Designentscheidungen:
 | Host-FTP | `ftpd_start`, `ftpd_stop`, `ftpd_status`, `ftpd_serve` (CLI, Vordergrund) |
 | OS X | `shell`, `osx_crashlogs` (+ `ps`, `screenshot`, `get`/`put`, `sysinfo` über ssh) |
 | Läufe | `runs`, `run_mark`, `commit` |
+| Projekte | `projects`, `project_add`, `project_edit`, `project_remove`, `project_select`, `project_status`, `project_run` (Job), `project_logs` |
+| Framework | `framework_version`, `framework_update`, `agent_update` |
 | Roh | `site` (beliebiger SITE-Befehl), `agent_deploy` (Agent per LaunchAPPL/FTP auf den Mac bringen) |
 
 ## 4. Typische Abläufe
+
+**Port testen (Projekt, ab 0.2):** im Port-Repo `project_run` → Job →
+`job_wait` → Logs liegen im Run-Record → `screenshot`/`click` nach Bedarf →
+`run_mark pass` → `commit`. Ein anderer Port: `project_run --project mana`.
 
 **Neuer Build, schneller Test (Agent):**
 `put build/S4PPC.bin /…/S4PPC --macbinary` → `app_launch /…/S4PPC` →
@@ -221,9 +280,10 @@ als Job → `osx_crashlogs` → `screenshot` (screencapture).
   mit FTP-Kern, Forks/MacBinary, PS/LAUNCH/QUITAPP/FRONT, SHOT, Eingabe,
   INFO, FLUSH/RESTART, QUIET. Tests: Unit-Tests auf dem Host, Agent in QEMU
   (OS 9.2.2) und auf dem PowerBook.
-- **0.2:** LaunchAPPL-kompatibler Listener im Agent (Port 1984 optional →
-  LaunchAPPLServer ganz ersetzen, aber ohne Hänger; App-Name frei wählbar),
-  `SITE PUSH` zum Host-ftpd, Video-Capture (Cam Link) als Job,
+- **0.2 (umgesetzt):** LaunchAPPL-kompatibler Listener im Agent (ohne
+  Hänger, App-Name und Ordner je Projekt), Projekt-Registry mit
+  `project_run`, Build-IDs, automatisches Agent-Update, `framework_update`.
+- **0.2.x:** `SITE PUSH` zum Host-ftpd, Video-Capture (Cam Link) als Job,
   `os9-emu.sh`-Funktionen (Image vorbereiten, Netz, Agent in Startobjekte)
   als `emu_*`-Operationen, Multi-Monitor-Shots.
 - **0.3:** Carbon-Build des Agents (OS X nativ ohne ssh), Crash-Erkennung
@@ -281,3 +341,24 @@ Erkenntnisse aus dem Test in QEMU:
 Offen für 0.1 → 0.2: Test auf dem PowerBook G3 (9.2.2), unter 8.6
 (DingusPPC/7600) und in der Classic-Umgebung; OS-X-ssh-Backend gegen 10.4
 prüfen.
+
+## 8. Stand 0.2 (2026-11-27)
+
+In QEMU (Mac OS 9.2.2) geprüft:
+
+- Agent 0.1 → 0.2 automatisch beim ersten `project_select` (3 s).
+- `project_run` über den Agent: Upload als `AlphaPPC` in den Projektordner,
+  Start, Job erkennt das Ende, Log landet im Run-Record des Repos; das
+  Projekt wurde aus dem Arbeitsverzeichnis erkannt.
+- Unveränderter Retro68-Client `LaunchAPPL -e tcp` gegen den Listener des
+  Agents: App landet als `BetaPPC` im Ordner des gewählten Projekts, `out`
+  kommt zurück. Client nach 1 s abgebrochen → nächster Upload sofort
+  angenommen (kein 8–12-min-Hänger), die App lief weiter.
+- `framework_update` mit simulierter Agent-Änderung: Tests, Neubau,
+  Ausrollen und Prüfung der Build-ID in 6,6 s; Projektwahl übersteht den
+  Neustart des Agents (Prefs).
+
+Hinweis: Der Retro68-Client nutzt fest Port 1984. Läuft auf dem Mac noch ein
+LaunchAPPLServer, meldet der Agent „port busy“ und versucht es alle 10 s
+erneut — LaunchAPPLServer beenden (oder aus den Startobjekten nehmen), dann
+übernimmt der Agent.

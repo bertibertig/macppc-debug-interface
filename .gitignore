@@ -4,3 +4,4 @@ __pycache__/
 /agent/build*/
 /.macdbg/
 /.hw-out/
+/tests/macapp/build/

@@ -161,7 +161,16 @@ def op_status(target=None):
             try:
                 with agent(t) as a:
                     out["agent"]["version"] = a.site("VERSION")
-            except (OSError, ftplib.Error) as error:
+                    try:
+                        out["agent"]["project"] = a.site("PROJECT")
+                    except ftplib.error_perm:
+                        pass  # agent 0.1
+                from . import update
+                build = update.parse_version(out["agent"]["version"])[1]
+                out["agent"]["current"] = build == update.agent_source_hash()
+                if not out["agent"]["current"]:
+                    out["agent"]["hint"] = "outdated: agent_update (or project_select/project_run do it)"
+            except (OSError, ftplib.Error, EOFError) as error:
                 out["agent"]["error"] = str(error)
     if _has(t, "launchappl"):
         port = t["launchappl"].get("port", 1984)
@@ -175,14 +184,18 @@ def op_status(target=None):
     return out
 
 
-@op("targets", "Convert ~/.config/classic-mac-hardware/machines.json into macdbg targets.json.",
+@op("targets", "Create targets.json on top of ~/.config/classic-mac-hardware/machines.json: the "
+    "machines stay there (passwords included) and are merged in; targets.json holds only "
+    "additions such as agent entries and projects.",
     overwrite=Param(bool, False, "replace an existing targets.json"))
 def op_targets_import(overwrite=False):
     if os.path.exists(config.TARGETS_PATH) and not overwrite:
         raise OpError(f"{config.TARGETS_PATH} exists; pass overwrite")
-    with open(config.LEGACY_PATH, encoding="utf-8") as handle:
-        raw = config.convert_legacy(json.load(handle))
-    return {"written": config.save_raw(raw), "targets": list(raw["targets"])}
+    legacy = config._legacy_targets()
+    if not legacy:
+        raise OpError(f"nothing to import from {config.LEGACY_PATH}")
+    raw = {"include_legacy": True, "targets": {key: {} for key in legacy}}
+    return {"written": config.save_raw(raw), "targets": list(legacy)}
 
 
 # ----------------------------------------------------------------------------------
@@ -733,7 +746,9 @@ def default_agent_bin() -> str:
     remote=Param(str, "/MacDbgAgent", "remote path for ftp/agent"))
 def op_agent_deploy(target=None, method="launchappl", binary=None, remote="/MacDbgAgent"):
     t = _target(target)
-    binary = binary or default_agent_bin()
+    if not binary:
+        from . import update
+        binary = update.current_agent_bin()[0] or default_agent_bin()
     if method == "launchappl":
         return op_launchappl_run(target, binary)
     if method == "ftp":
@@ -754,3 +769,6 @@ def op_agent_deploy(target=None, method="launchappl", binary=None, remote="/MacD
         finally:
             a.root = saved_root
     return {"uploaded": staging, "reply": reply}
+
+
+from . import ops_projects  # noqa: E402,F401  (registers project and framework ops)

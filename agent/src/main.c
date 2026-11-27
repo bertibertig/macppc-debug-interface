@@ -15,7 +15,7 @@
 #include <Windows.h>
 #include <Script.h>
 
-Prefs gPrefs = {2121, 2122, 2129, "", 30};
+Prefs gPrefs = {2121, 2122, 2129, "", 30, 1984, "", "", ""};
 int gQuit;
 unsigned long gQuietUntil;
 short gAppVRef;
@@ -44,31 +44,55 @@ static void ParsePrefs(char *text)
             else if (!strcmp(line, "pasv_high")) gPrefs.pasvHigh = atoi(v);
             else if (!strcmp(line, "password")) snprintf(gPrefs.password, sizeof gPrefs.password, "%s", v);
             else if (!strcmp(line, "idle_sleep")) gPrefs.idleSleep = atol(v);
+            else if (!strcmp(line, "launchappl_port")) gPrefs.launchapplPort = atoi(v);
+            else if (!strcmp(line, "project_dir")) snprintf(gPrefs.projectDir, sizeof gPrefs.projectDir, "%s", v);
+            else if (!strcmp(line, "project_app")) snprintf(gPrefs.projectApp, sizeof gPrefs.projectApp, "%s", v);
+            else if (!strcmp(line, "project_name")) snprintf(gPrefs.projectName, sizeof gPrefs.projectName, "%s", v);
         }
         line = strtok(NULL, "\r\n");
     }
     if (gPrefs.pasvHigh < gPrefs.pasvLow) gPrefs.pasvHigh = gPrefs.pasvLow;
 }
 
+/* Writes all settings back (also used by SITE PROJECT). */
+void SavePrefs(void)
+{
+    FSSpec spec;
+    short ref;
+    char text[1400];
+    snprintf(text, sizeof text,
+             "# MacDbgAgent Prefs - one key=value per line\r"
+             "port=%u\r"
+             "pasv_low=%u\r"
+             "pasv_high=%u\r"
+             "# empty password: no login check (trusted LAN only!)\r"
+             "password=%s\r"
+             "idle_sleep=%ld\r"
+             "# LaunchAPPL-compatible listener (Retro68 LaunchAPPL -e tcp), 0 = off\r"
+             "launchappl_port=%u\r"
+             "# selected project (set by macdbg project_select / SITE PROJECT)\r"
+             "project_name=%s\r"
+             "project_dir=%s\r"
+             "project_app=%s\r",
+             gPrefs.port, gPrefs.pasvLow, gPrefs.pasvHigh, gPrefs.password, gPrefs.idleSleep,
+             gPrefs.launchapplPort, gPrefs.projectName, gPrefs.projectDir, gPrefs.projectApp);
+    OSErr err = FSMakeFSSpec(gAppVRef, gAppDirID, "\pMacDbgAgent Prefs", &spec);
+    if (err == fnfErr) err = FSpCreate(&spec, 'ttxt', 'TEXT', smSystemScript);
+    if (err && err != fnfErr) return;
+    if (FSpOpenDF(&spec, fsRdWrPerm, &ref) != noErr) return;
+    long count = strlen(text);
+    SetEOF(ref, 0);
+    FSWrite(ref, &count, text);
+    FSClose(ref);
+}
+
 static void LoadPrefs(void)
 {
     FSSpec spec;
     short ref;
-    static const char defaults[] =
-        "# MacDbgAgent Prefs - one key=value per line\r"
-        "port=2121\r"
-        "pasv_low=2122\r"
-        "pasv_high=2129\r"
-        "# empty password: no login check (trusted LAN only!)\r"
-        "password=\r"
-        "idle_sleep=30\r";
     OSErr err = FSMakeFSSpec(gAppVRef, gAppDirID, "\pMacDbgAgent Prefs", &spec);
     if (err == fnfErr) {
-        if (FSpCreate(&spec, 'ttxt', 'TEXT', smSystemScript) == noErr && FSpOpenDF(&spec, fsRdWrPerm, &ref) == noErr) {
-            long count = sizeof defaults - 1;
-            FSWrite(ref, &count, defaults);
-            FSClose(ref);
-        }
+        SavePrefs();
         LogLine("wrote default prefs");
         return;
     }
@@ -78,7 +102,10 @@ static void LoadPrefs(void)
     FSRead(ref, &count, text);
     FSClose(ref);
     text[count] = 0;
+    int complete = strstr(text, "launchappl_port=") != NULL;
     ParsePrefs(text);
+    /* prefs from 0.1 lack the new keys: write them so they can be edited */
+    if (!complete) SavePrefs();
 }
 
 /* ------------------------------------------------------------- window/UI */
@@ -94,7 +121,7 @@ static void Draw(void)
     TextFont(kFontIDMonaco);
     TextSize(9);
     unsigned long ip = NetLocalIP();
-    snprintf(line, sizeof line, "MacDbgAgent %s  %lu.%lu.%lu.%lu:%u  sessions %d%s%s", AGENT_VERSION,
+    snprintf(line, sizeof line, "MacDbgAgent %s (%s)  %lu.%lu.%lu.%lu:%u  sessions %d%s%s", AGENT_VERSION, AGENT_BUILD,
              (ip >> 24) & 255, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255, gPrefs.port, NetSessionCount(),
              gTransferring ? "  [transfer]" : "", TickCount() < gQuietUntil ? "  [quiet]" : "");
     CToP(line, p);
@@ -102,10 +129,16 @@ static void Draw(void)
     TextFace(bold);
     DrawString(p);
     TextFace(normal);
-    int rows = (gWindow->portRect.bottom - 24) / 11;
+    snprintf(line, sizeof line, "Project: %s  %s  LaunchAPPL: %s",
+             gPrefs.projectName[0] ? gPrefs.projectName : "-",
+             gPrefs.projectDir[0] ? gPrefs.projectDir : "(agent folder)", LaunchStatus());
+    CToP(line, p);
+    MoveTo(6, 27);
+    DrawString(p);
+    int rows = (gWindow->portRect.bottom - 37) / 11;
     int first = LogCount() - rows;
     if (first < 0) first = 0;
-    for (int i = first, y = 30; i < LogCount(); i++, y += 11) {
+    for (int i = first, y = 43; i < LogCount(); i++, y += 11) {
         CToP(LogGet(i), p);
         MoveTo(6, y);
         DrawString(p);
@@ -186,7 +219,7 @@ static void HandleEvent(EventRecord *ev)
 
 static long SleepTicks(void)
 {
-    if (gTransferring || SiteBusy()) return 0;
+    if (gTransferring || SiteBusy() || LaunchBusy() == 1) return 0;
     if (TickCount() < gQuietUntil) return 120;
     if (NetSessionCount()) return 3;
     return gPrefs.idleSleep > 0 ? gPrefs.idleSleep : 30;
@@ -235,6 +268,7 @@ int main(void)
         EventRecord ev;
         if (WaitNextEvent(everyEvent, &ev, SleepTicks(), NULL)) HandleEvent(&ev);
         NetIdle();
+        LaunchIdle();
         SiteIdle();
         if (gDirty && TickCount() - gLastDraw > 20) {
             GrafPtr old;
@@ -247,6 +281,7 @@ int main(void)
         }
     }
     SiteShutdown();
+    LaunchShutdown();
     NetShutdown();
     return 0;
 }

@@ -66,17 +66,56 @@ def convert_legacy(machines: dict) -> dict:
     return {"targets": targets}
 
 
-def load_raw() -> tuple[dict, str]:
+def _legacy_targets() -> dict:
+    try:
+        with open(LEGACY_PATH, encoding="utf-8") as handle:
+            return convert_legacy(json.load(handle))["targets"]
+    except (OSError, ValueError):
+        return {}
+
+
+def load_raw(merged: bool = True) -> tuple[dict, str]:
+    """targets.json; with "include_legacy" (default true) the machines of
+    classic-mac-hardware are merged in underneath, so their passwords are not
+    copied and targets.json only holds additions (agent, projects)."""
     if os.path.exists(TARGETS_PATH):
         with open(TARGETS_PATH, encoding="utf-8") as handle:
-            return json.load(handle), TARGETS_PATH
+            raw = json.load(handle)
+        if merged and raw.get("include_legacy", True):
+            legacy = _legacy_targets()
+            if legacy:
+                raw = dict(raw)
+                raw["targets"] = {key: _merge(legacy.get(key, {}), raw.get("targets", {}).get(key, {}))
+                                  for key in {**legacy, **raw.get("targets", {})}}
+        return raw, TARGETS_PATH
     if os.path.exists(LEGACY_PATH):
         with open(LEGACY_PATH, encoding="utf-8") as handle:
             return convert_legacy(json.load(handle)), LEGACY_PATH
     return {"targets": {}}, ""
 
 
-def save_raw(raw: dict, path: str = TARGETS_PATH) -> str:
+def load_for_write() -> dict:
+    """targets.json as stored (no legacy merge), for editing + save_raw."""
+    if os.path.exists(TARGETS_PATH):
+        raw, _ = load_raw(merged=False)
+        return raw
+    return {"targets": {}}
+
+
+def strip_legacy(key: str, entry: dict) -> dict:
+    """Only what differs from the classic-mac-hardware machine of the same
+    name (so its password is not copied into targets.json)."""
+    def diff(new, old):
+        if isinstance(new, dict) and isinstance(old, dict):
+            out = {k: diff(v, old.get(k)) for k, v in new.items() if v != old.get(k)}
+            return out
+        return new
+    legacy = _legacy_targets().get(key)
+    return diff(entry, legacy) if legacy else entry
+
+
+def save_raw(raw: dict, path: str | None = None) -> str:
+    path = path or TARGETS_PATH
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as handle:
@@ -134,3 +173,94 @@ def redact(entry: dict) -> dict:
             return {k: ("***" if "pass" in k.lower() and v else walk(v)) for k, v in value.items()}
         return value
     return walk(entry)
+
+
+# ----------------------------------------------------------------------------------
+# projects: which port is worked on, where it lives on the Mac and on the host
+# ----------------------------------------------------------------------------------
+
+STATE_PATH = os.environ.get("MACDBG_STATE", os.path.join(CONFIG_DIR, "state.json"))
+PROJECT_FIELDS = {
+    "target": "target id the project runs on",
+    "mac_dir": "folder on the Mac (agent path, e.g. /Macintosh HD/Games/S4)",
+    "app": "application file name in mac_dir (max. 31 characters)",
+    "repo": "host checkout (run records and commits go there)",
+    "build": "built app (.bin), relative to repo or absolute",
+    "logs": "log files in mac_dir to collect after a run",
+    "clean": "files in mac_dir deleted before a run (default: logs)",
+    "launch": "agent (upload + launch, default) or launchappl (agent's LaunchAPPL port)",
+    "notes": "free text",
+}
+
+
+def _state() -> dict:
+    try:
+        with open(STATE_PATH, encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(**fields) -> dict:
+    state = _state()
+    state.update(fields)
+    os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
+    with open(STATE_PATH + ".tmp", "w", encoding="utf-8") as handle:
+        json.dump(state, handle, indent=2)
+    os.replace(STATE_PATH + ".tmp", STATE_PATH)
+    return state
+
+
+def selected_project() -> str | None:
+    return _state().get("project")
+
+
+def _project_entry(raw: dict, key: str) -> dict:
+    entry = _expand(copy.deepcopy(raw["projects"][key]))
+    entry["id"] = key
+    entry.setdefault("name", key)
+    entry.setdefault("logs", [])
+    entry.setdefault("launch", "agent")
+    if entry.get("repo"):
+        entry["repo"] = os.path.abspath(os.path.expanduser(entry["repo"]))
+    if "clean" not in entry:
+        entry["clean"] = list(entry["logs"])
+    build = entry.get("build")
+    if build and entry.get("repo") and not os.path.isabs(os.path.expanduser(build)):
+        entry["build"] = os.path.join(entry["repo"], build)
+    elif build:
+        entry["build"] = os.path.expanduser(build)
+    return entry
+
+
+def all_projects() -> dict[str, dict]:
+    raw, _ = load_raw()
+    return {key: _project_entry(raw, key) for key in raw.get("projects", {})}
+
+
+def project_for_dir(path: str) -> str | None:
+    """The registered project whose repo contains `path` (longest match)."""
+    path = os.path.realpath(path)
+    best, length = None, -1
+    for key, entry in all_projects().items():
+        repo = entry.get("repo")
+        if not repo:
+            continue
+        repo = os.path.realpath(repo)
+        if (path == repo or path.startswith(repo + os.sep)) and len(repo) > length:
+            best, length = key, len(repo)
+    return best
+
+
+def project(key: str | None = None) -> dict:
+    """Explicit name > $MACDBG_PROJECT_NAME > project whose repo holds the cwd
+    > the selection saved by project_select."""
+    raw, source = load_raw()
+    projects = raw.get("projects", {})
+    key = (key or os.environ.get("MACDBG_PROJECT_NAME") or project_for_dir(os.getcwd())
+           or selected_project())
+    if not key:
+        raise ConfigError("no project given or selected (project_add / project_select)")
+    if key not in projects:
+        raise ConfigError(f"unknown project {key!r} (known: {', '.join(sorted(projects)) or 'none'})")
+    return _project_entry(raw, key)

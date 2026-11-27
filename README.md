@@ -7,8 +7,8 @@ oder als **MCP-Server** für Claude Code.
 | Teil | Was |
 |---|---|
 | `macdbg/` | Host-Werkzeug (Python ≥ 3.10, keine Abhängigkeiten): CLI, MCP-Server, TUI, natives Retro68-LaunchAPPL-Protokoll, FTP-Client, eigener Host-FTP-Server, ssh für OS X, Run-Records + Commits |
-| `agent/` | **MacDbgAgent** (C, Retro68, PowerPC, Open Transport): eigener FTP-Server für Classic Mac OS mit `SITE`-Erweiterungen für Prozesse, Screenshots, Maus/Tastatur, Systeminfo, Selbst-Update |
-| `dist/MacDbgAgent-0.1.0.bin` | Das Paket für den Mac (MacBinary II) |
+| `agent/` | **MacDbgAgent** (C, Retro68, PowerPC, Open Transport): eigener FTP-Server für Classic Mac OS mit `SITE`-Erweiterungen für Prozesse, Screenshots, Maus/Tastatur, Systeminfo, Selbst-Update, plus LaunchAPPL-kompatibler Listener (Port 1984), der Apps in den Ordner des gewählten Projekts legt |
+| `dist/MacDbgAgent-0.2.0.bin` | Das Paket für den Mac (MacBinary II) |
 | `tools/macdbg-setup` | Host-Setup: prüft Voraussetzungen, baut den Agent, öffnet die TUI |
 | `docs/CONCEPT.md` | Konzept, Architektur, Fahrplan |
 | `docs/PROTOCOL.md` | Agent-Protokoll (FTP + SITE), LaunchAPPL-Protokoll, Bildformat |
@@ -32,7 +32,12 @@ Host-FTP-Server (`f`).
 
 Mac (OS 8.6 – 9.2.2):
 
-1. `dist/MacDbgAgent-0.1.0.bin` auf den Mac bringen — eine der Varianten:
+Auf dem Mac muss **kein** FTP-Server installiert werden: MacDbgAgent ist
+selbst der FTP-Server (Port 2121) und ersetzt mit seinem LaunchAPPL-Listener
+(Port 1984) auch LaunchAPPLServer. RumpusFTP/LaunchAPPLServer werden nur
+noch für den allerersten Transport gebraucht (oder gar nicht, per Diskette/CD).
+
+1. `dist/MacDbgAgent-0.2.0.bin` auf den Mac bringen — eine der Varianten:
    - per laufendem LaunchAPPLServer: `macdbg agent_deploy --method launchappl`
      (startet den Agent direkt; LaunchAPPL bleibt belegt, solange er läuft),
    - per RumpusFTP/anderem FTP: `macdbg agent_deploy --method ftp`, dann auf
@@ -41,7 +46,9 @@ Mac (OS 8.6 – 9.2.2):
 2. `MacDbgAgent` starten (am besten einen Alias in „Startobjekte“ legen).
    Beim ersten Start legt er `MacDbgAgent Prefs` an (Port 2121, Passiv-Ports
    2122–2129, optional Passwort).
-3. Danach aktualisiert sich der Agent selbst: `macdbg agent_deploy --method agent`.
+3. Danach hält `macdbg` den Agent selbst aktuell (siehe „Projekte und Updates“).
+4. Für den LaunchAPPL-Listener LaunchAPPLServer beenden bzw. aus den
+   Startobjekten nehmen (beide wollen Port 1984).
 
 OS X 10.x: „Entfernte Anmeldung“ (sshd) einschalten, `ssh`-Eintrag im Ziel
 anlegen (`"legacy": true` für die alten Algorithmen von 10.2–10.4).
@@ -49,8 +56,37 @@ anlegen (`"legacy": true` für die alten Algorithmen von 10.2–10.4).
 ## Ziele
 
 `~/.config/macdbg/targets.json` (Beispiel: `examples/targets.example.json`).
-Passwörter als `${VAR}` aus der Umgebung. Fehlt die Datei, wird
-`~/.config/classic-mac-hardware/machines.json` gelesen.
+Passwörter als `${VAR}` aus der Umgebung. Die Maschinen aus
+`~/.config/classic-mac-hardware/machines.json` werden darunter gemischt
+(`targets_import` legt nur die Hülle an, Passwörter werden nicht kopiert).
+
+## Projekte und Updates
+
+Ports werden als Projekte eingetragen (Ziel, Ordner und App-Name auf dem
+Mac, Repo, Build, Logs) — Claude wählt selbst, woran gearbeitet wird:
+
+```bash
+macdbg project_add --name s4 --target powerbook-g3 --mac-dir "/Macintosh HD/Spiele/S4" \
+    --app S4PPC --repo ~/Coding/Siedler4-PPC --build retro68/build-german-debug/S4PPC.bin \
+    --logs S4PPC-Debug.log S4AUTOTEST.log
+macdbg projects                      # Liste + aktuelles Projekt
+macdbg project_select --name s4      # merkt die Wahl, Agent legt LaunchAPPL-Uploads nach mac_dir/app
+macdbg project_run                   # im Repo: Build hochladen, starten, aufs Ende warten, Logs holen
+macdbg project_status
+LaunchAPPL -e tcp --tcp-address <Mac> S4PPC.bin   # unveränderter Retro68-Client landet im S4-Ordner
+```
+
+Ohne `--project` gilt das Projekt, dessen Repo das Arbeitsverzeichnis
+enthält, sonst die letzte Auswahl. Kein Kopieren von LaunchAPPLServer in
+Spielordner mehr. In der TUI: `l` Liste, `g` wählen, `a` anlegen/ändern,
+`r` starten, `u` Framework-Update.
+
+Updates: Die Build-ID des Agents ist ein Hash seiner Quellen. Weicht der
+Agent auf einem Mac ab, ersetzen `project_select`/`project_run` ihn
+automatisch (`SITE UPDATE`, ein paar Sekunden). `macdbg framework_update`
+holt neue Commits (`git pull --ff-only`), testet, baut den Agent neu, rollt
+ihn aus und startet den MCP-Server auf dem neuen Code neu.
+`framework_version` zeigt den Stand.
 
 ## CLI
 
@@ -95,6 +131,13 @@ tools/emu-os9.sh run      # Mac OS 9.2.2 in QEMU mit Agent (Ports 12121, 2122-21
 ```bash
 python3 -m unittest discover tests
 ```
+
+Stand 0.2 (2026-11-27): 20 Host-Unit-Tests grün. In QEMU geprüft:
+automatisches Agent-Update 0.1 → 0.2, `project_run` (Upload in den
+Projektordner, Ende erkannt, Logs im Run-Record), unveränderter Retro68-
+`LaunchAPPL -e tcp` gegen den Agent-Listener (App im Projektordner, `out`
+zurück, vorzeitiger Abbruch ohne Port-Sperre), `framework_update` mit
+Neubau und Ausrollen. `tests/macapp/` ist eine kleine Test-App dafür.
 
 Stand 0.1 (2026-11-27): Host-Unit-Tests (MacBinary, Host-ftpd, LaunchAPPL
 gegen Fake-Server, PNG, MCP) grün. Agent in QEMU (Mac OS 9.2.2, G3) geprüft:

@@ -12,7 +12,7 @@ import threading
 import time
 import traceback
 
-from . import __version__, config, ftpd, ops
+from . import __version__, config, ftpd, ops, update
 
 ACTIONS = [
     ("p", "Ping / status", "status"),
@@ -22,6 +22,11 @@ ACTIONS = [
     ("o", "Processes", "ps"),
     ("s", "Screenshot", "screenshot"),
     ("d", "Deploy / update agent", "deploy"),
+    ("l", "List projects", "projects"),
+    ("g", "Select project", "pselect"),
+    ("a", "Add/edit project", "pedit"),
+    ("r", "Run project", "prun"),
+    ("u", "Update framework", "fupdate"),
     ("n", "New target", "new"),
     ("e", "Edit target", "edit"),
     ("x", "Delete target", "delete"),
@@ -102,7 +107,11 @@ class TUI:
         title = f" macdbg {__version__}  PowerPC Mac test & debug "
         s.addstr(0, 0, title.ljust(width), curses.color_pair(8) | curses.A_BOLD)
         ftp = ftpd.BACKGROUND.status()
-        right = (f"ftpd {ftp['address']} " if ftp.get("running") else "ftpd off ") + \
+        try:
+            project = config.project()["id"]
+        except config.ConfigError:
+            project = "-"
+        right = f"project {project}  " + (f"ftpd {ftp['address']} " if ftp.get("running") else "ftpd off ") + \
             ("watch on " if self.watch else "") + (f"[{self.busy}]" if self.busy else "")
         s.addstr(0, max(len(title), width - len(right) - 1), right, curses.color_pair(8))
 
@@ -327,8 +336,8 @@ class TUI:
             entry["agent"].setdefault("password", "${MACDBG_AGENT_PASSWORD}")
         if "ssh" in entry:
             entry["ssh"].setdefault("legacy", True)
-        raw = self.raw if self.source == config.TARGETS_PATH else dict(self.raw)
-        raw.setdefault("targets", {})[key] = entry
+        raw = config.load_for_write()
+        raw.setdefault("targets", {})[key] = config.strip_legacy(key, entry)
         raw.setdefault("default", key)
         path = config.save_raw(raw)
         self.say(f"saved {key} to {path}", 1)
@@ -344,12 +353,54 @@ class TUI:
         if method is None:
             return
         method = {"a": "agent", "l": "launchappl", "f": "ftp"}.get(method[:1].lower(), "agent")
-        binary = ops.default_agent_bin()
+        binary, why = update.current_agent_bin(build=False)
+        if not binary:
+            binary = ops.default_agent_bin()
+            self.say(f"note: {why}; using {binary}", 3)
         if not os.path.exists(binary):
             self.say(f"no agent build at {binary}: run tools/build-agent.sh", 2)
             return
         self.run("deploy", lambda: self.say(json.dumps(ops.op_agent_deploy(name, method, binary),
                                                       default=str)[:2000], 1))
+
+    def current_project(self) -> str:
+        try:
+            return config.project()["id"]
+        except config.ConfigError:
+            return ""
+
+    def do_projects(self):
+        projects = config.all_projects()
+        if not projects:
+            self.say("no projects yet: a = add", 3)
+            return
+        current = self.current_project()
+        for key, p in sorted(projects.items()):
+            self.say(f"{'*' if key == current else ' '} {key:<10} {p.get('target', '')}: "
+                     f"{p.get('mac_dir') or '(mac_dir not set)'} / {p.get('app', '')}",
+                     1 if key == current else 0)
+            self.say(f"    repo {p.get('repo', '-')}  build {p.get('build', '-')}  logs {', '.join(p['logs']) or '-'}")
+
+    def do_project_edit(self):
+        name = self.prompt("project id (new or existing)", self.current_project())
+        if not name:
+            return
+        existing = config.load_for_write().get("projects", {}).get(name, {})
+        fields = {}
+        for key in ("target", "mac_dir", "app", "repo", "build", "logs", "launch"):
+            value = existing.get(key, self.current if key == "target" else "")
+            shown = ", ".join(value) if isinstance(value, list) else str(value or "")
+            answer = self.prompt(f"{key} ({config.PROJECT_FIELDS[key][:40]})", shown)
+            if answer is None:
+                return
+            answer = answer or shown
+            fields[key] = [x.strip() for x in answer.split(",") if x.strip()] if key == "logs" else answer
+        try:
+            func = ops.OPS["project_edit" if existing else "project_add"].func
+            func(name=name, **fields)
+            self.say(f"saved project {name}", 1)
+        except Exception as error:
+            self.say(str(error), 2)
 
     def do_ftpd(self):
         if ftpd.BACKGROUND.status().get("running"):
@@ -399,8 +450,9 @@ class TUI:
             self.edit_target(name)
         elif action == "delete" and self.need_target():
             if self.prompt(f"delete target {name}? type yes") == "yes":
-                self.raw.get("targets", {}).pop(name, None)
-                config.save_raw(self.raw)
+                raw = config.load_for_write()
+                raw.get("targets", {}).pop(name, None)
+                config.save_raw(raw)
                 self.say(f"deleted {name}", 3)
                 self.reload()
         elif action == "import":
@@ -412,6 +464,30 @@ class TUI:
             self.reload()
         elif action == "ftpd":
             self.do_ftpd()
+        elif action == "projects":
+            self.do_projects()
+        elif action == "pselect":
+            project = self.prompt("select project", self.current_project())
+            if project:
+                self.run("select", lambda: self.say(json.dumps(ops.OPS["project_select"].func(name=project),
+                                                               default=str)[:1500], 1))
+        elif action == "pedit":
+            self.do_project_edit()
+        elif action == "prun":
+            project = self.prompt("run project (uploads build, launches, collects logs)",
+                                  self.current_project())
+            if project:
+                def run_project():
+                    out = ops.OPS["project_run"].func(project=project, wait=900)
+                    job = out["job"]
+                    self.say(f"{project}: run {out['run']} {job['state']} "
+                             f"{json.dumps(job['result'], default=str)[:1200]}",
+                             1 if job["state"] == "done" else 2)
+                self.run("run", run_project)
+        elif action == "fupdate":
+            if self.prompt("pull, test, rebuild and roll out the agent? type yes") == "yes":
+                self.run("update", lambda: self.say(json.dumps(ops.OPS["framework_update"].func(),
+                                                               indent=1, default=str)[:3000], 1))
         elif action == "site" and self.need_target():
             command = self.prompt("SITE command (HELP lists them)", "HELP")
             if command:

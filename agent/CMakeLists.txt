@@ -13,8 +13,11 @@ add_application(MacDbgAgent
     src/fs.c
     src/site.c
     src/log.c
+    src/launch.c
     MacDbgAgent.r
 )
+set(AGENT_BUILD "dev" CACHE STRING "build id (tools/build-agent.sh: hash of the agent sources)")
+target_compile_definitions(MacDbgAgent PRIVATE AGENT_BUILD="${AGENT_BUILD}")
 set_target_properties(MacDbgAgent PROPERTIES C_STANDARD 99)
 target_compile_options(MacDbgAgent PRIVATE -Os -Wall -Wno-multichar -Wno-unused-parameter -Wno-pointer-sign -Wno-array-bounds -Wno-format-truncation -ffunction-sections)
 set_target_properties(MacDbgAgent PROPERTIES LINK_FLAGS "-Wl,-gc-sections")

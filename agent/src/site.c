@@ -160,7 +160,9 @@ static void Info(ReplyFn reply, void *ctx)
     GetIndString(machName, kMachineNameStrID, (short)mach);
     PToC(machName, cname);
     reply(ctx, "200-INFO");
-    OutLine(reply, ctx, "agent=MacDbgAgent %s", AGENT_VERSION);
+    OutLine(reply, ctx, "agent=MacDbgAgent %s build %s", AGENT_VERSION, AGENT_BUILD);
+    OutLine(reply, ctx, "project=%s dir=%s", gPrefs.projectName[0] ? gPrefs.projectName : "-",
+            gPrefs.projectDir[0] ? gPrefs.projectDir : "(agent folder)");
     OutLine(reply, ctx, "system=%lx.%lx.%lx", (sysv >> 8) & 0xFF, (sysv >> 4) & 0xF, sysv & 0xF);
     { const char *mn = cname; while (*mn == ' ') mn++;
       OutLine(reply, ctx, "machine=%s (gestalt %ld)", mn, mach); }
@@ -543,6 +545,34 @@ static void SetType(const char *args, ReplyFn reply, void *ctx)
     reply(ctx, line);
 }
 
+/* ------------------------------------------------------------- self-update */
+
+OSErr AgentStartUpdate(FSSpec newSpec)
+{
+    FSSpec self, old, folder;
+    Str255 selfName;
+    OSErr err;
+    StringPtr cur = LMGetCurApName();
+    memcpy(selfName, cur, cur[0] + 1);
+    err = FSMakeFSSpec(gAppVRef, gAppDirID, selfName, &self);
+    if (!err && (newSpec.vRefNum != gAppVRef || newSpec.parID != gAppDirID)) {
+        err = FSMakeFSSpec(gAppVRef, gAppDirID, "\p", &folder);
+        if (!err) err = FSpCatMove(&newSpec, &folder);
+        newSpec.parID = gAppDirID;
+    }
+    if (!err) {
+        if (FSMakeFSSpec(gAppVRef, gAppDirID, "\pMacDbgAgent.old", &old) == noErr) FSpDelete(&old);
+        err = FSpRename(&self, "\pMacDbgAgent.old");
+    }
+    if (!err) err = FSpRename(&newSpec, selfName);
+    if (!err) err = FSMakeFSSpec(gAppVRef, gAppDirID, selfName, &gUpdateSpec);
+    if (err) return err;
+    LogLine("updating: restarting as new version");
+    gPendingAction = 4;
+    gPendingTick = TickCount() + 30;
+    return noErr;
+}
+
 /* ------------------------------------------------------------- dispatcher */
 
 static const char *kHelp[] = {
@@ -564,6 +594,7 @@ static const char *kHelp[] = {
     "QUIET seconds            wake up rarely (measurements)",
     "RESTART YES / SHUTDOWN YES",
     "UPDATE path              replace this agent with the app at path and restart it",
+    "PROJECT [dir<TAB>app<TAB>name]  show/select the project folder for LaunchAPPL uploads",
     "LOG / VERSION / BEEP / EXIT",
     NULL};
 
@@ -583,7 +614,7 @@ void SiteCommand(const char *args, const char *cwd, ReplyFn reply, void *ctx, in
         for (int k = 0; kHelp[k]; k++) OutLine(reply, ctx, "%s", kHelp[k]);
         reply(ctx, "214 End");
     } else if (!strcmp(verb, "VERSION")) {
-        snprintf(line, sizeof line, "200 MacDbgAgent %s PPC OpenTransport", AGENT_VERSION);
+        snprintf(line, sizeof line, "200 MacDbgAgent %s build %s PPC OpenTransport", AGENT_VERSION, AGENT_BUILD);
         reply(ctx, line);
     } else if (!strcmp(verb, "FORK")) {
         for (char *p = rest; *p; p++) *p = toupper((unsigned char)*p);
@@ -681,31 +712,54 @@ void SiteCommand(const char *args, const char *cwd, ReplyFn reply, void *ctx, in
         gPendingTick = TickCount() + 30;
         reply(ctx, "200 agent quits");
     } else if (!strcmp(verb, "UPDATE")) {
-        FSSpec newSpec, self, old, folder;
-        Str255 selfName;
+        FSSpec newSpec;
         int isRoot;
         FsJoin(cwd, rest, path);
         OSErr err = FsSpec(path, &newSpec, &isRoot);
         if (isRoot) err = bdNamErr;
-        StringPtr cur = LMGetCurApName();
-        memcpy(selfName, cur, cur[0] + 1);
-        if (!err) err = FSMakeFSSpec(gAppVRef, gAppDirID, selfName, &self);
-        if (!err && (newSpec.vRefNum != gAppVRef || newSpec.parID != gAppDirID)) {
-            err = FSMakeFSSpec(gAppVRef, gAppDirID, "\p", &folder);
-            if (!err) err = FSpCatMove(&newSpec, &folder);
-            newSpec.parID = gAppDirID;
-        }
-        if (!err) {
-            if (FSMakeFSSpec(gAppVRef, gAppDirID, "\pMacDbgAgent.old", &old) == noErr) FSpDelete(&old);
-            err = FSpRename(&self, "\pMacDbgAgent.old");
-        }
-        if (!err) err = FSpRename(&newSpec, selfName);
-        if (!err) err = FSMakeFSSpec(gAppVRef, gAppDirID, selfName, &gUpdateSpec);
+        if (!err) err = AgentStartUpdate(newSpec);
         if (err) { snprintf(line, sizeof line, "550 update failed: %s (%d)", FsErr(err), err); reply(ctx, line); return; }
-        LogLine("updating: restarting as new version");
-        gPendingAction = 4;
-        gPendingTick = TickCount() + 30;
         reply(ctx, "200 restarting with the new agent (old copy: MacDbgAgent.old)");
+    } else if (!strcmp(verb, "PROJECT")) {
+        /* PROJECT                      -> show
+           PROJECT dir|- [app] [name]   -> select (dir "-" = agent folder) */
+        if (rest[0]) {
+            char dir[PATH_MAX_LEN] = "", app[64] = "", name[64] = "";
+            char *p = rest, *tok[3] = {dir, app, name};
+            size_t sizes[3] = {sizeof dir, sizeof app, sizeof name};
+            for (int k = 0; k < 3 && *p; k++) { /* fields separated by TAB (paths have spaces) */
+                char *tab = strchr(p, '\t');
+                size_t n = tab ? (size_t)(tab - p) : strlen(p);
+                if (n >= sizes[k]) n = sizes[k] - 1;
+                memcpy(tok[k], p, n);
+                tok[k][n] = 0;
+                p = tab ? tab + 1 : p + strlen(p);
+            }
+            if (strcmp(dir, "-")) {
+                FSSpec spec;
+                int isRoot, isDir;
+                long dirID;
+                FsJoin(cwd, dir, path);
+                OSErr err = FsSpec(path, &spec, &isRoot);
+                if (!err && !isRoot) err = FsDirID(&spec, &dirID, &isDir);
+                if (!err && !isRoot && !isDir) err = dirNFErr;
+                if (err || isRoot) { snprintf(line, sizeof line, "550 %s", FsErr(isRoot ? bdNamErr : err)); reply(ctx, line); return; }
+                strcpy(gPrefs.projectDir, path);
+            } else {
+                gPrefs.projectDir[0] = 0;
+            }
+            snprintf(gPrefs.projectApp, sizeof gPrefs.projectApp, "%s", app);
+            snprintf(gPrefs.projectName, sizeof gPrefs.projectName, "%s", name);
+            SavePrefs();
+            LogLine("project %s: %s", name[0] ? name : "-", gPrefs.projectDir[0] ? gPrefs.projectDir : "(agent folder)");
+            StatusDirty();
+        }
+        reply(ctx, "200-PROJECT");
+        OutLine(reply, ctx, "name=%s", gPrefs.projectName);
+        OutLine(reply, ctx, "dir=%s", gPrefs.projectDir[0] ? gPrefs.projectDir : "(agent folder)");
+        OutLine(reply, ctx, "app=%s", gPrefs.projectApp[0] ? gPrefs.projectApp : "Retro68App");
+        OutLine(reply, ctx, "launchappl_port=%u %s", gPrefs.launchapplPort, LaunchStatus());
+        reply(ctx, "200 End");
     } else if (!strcmp(verb, "LOG")) {
         reply(ctx, "200-LOG");
         for (int k = 0; k < LogCount(); k++) OutLine(reply, ctx, "%s", LogGet(k));

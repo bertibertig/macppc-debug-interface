@@ -9,7 +9,10 @@
 #include <OpenTransportProviders.h>
 #include <Processes.h>
 
-#define AGENT_VERSION "0.1.0"
+#define AGENT_VERSION "0.2.0"
+#ifndef AGENT_BUILD
+#define AGENT_BUILD "dev"
+#endif
 #define AGENT_CREATOR 'MDbA'
 #define MAX_SESSIONS 4
 #define IN_SIZE 1024
@@ -23,8 +26,13 @@ typedef struct {
     unsigned short pasvLow, pasvHigh;
     char password[64];
     long idleSleep;
+    unsigned short launchapplPort;  /* LaunchAPPL-compatible listener, 0 = off */
+    char projectDir[PATH_MAX_LEN];  /* FTP path of the selected project ("" = agent folder) */
+    char projectApp[64];            /* name LaunchAPPL uploads get ("" = Retro68App) */
+    char projectName[64];
 } Prefs;
 extern Prefs gPrefs;
+void SavePrefs(void);
 
 /* ---- globals ---- */
 extern int gQuit;
@@ -51,6 +59,18 @@ void NetShutdown(void);
 int NetSessionCount(void);
 unsigned long NetLocalIP(void);
 
+EndpointRef NetOpenTCP(OSStatus *err);
+OSStatus NetBindPort(EndpointRef ep, unsigned short port, OTQLen qlen);
+void NetCloseEp(EndpointRef *ep);
+EndpointRef NetAcceptOn(EndpointRef listener, InetHost *peer, InetHost *local);
+void NetIPString(InetHost ip, char *out);
+
+/* ---- launch.c: Retro68 LaunchAPPL protocol into the project folder ---- */
+void LaunchIdle(void);
+int LaunchBusy(void);
+void LaunchShutdown(void);
+const char *LaunchStatus(void);
+
 /* ---- fs.c ---- */
 enum { FORK_DATA = 0, FORK_RSRC = 1, FORK_MACB = 2 };
 /* Normalizes `arg` relative to `cwd` into an absolute FTP path. */
@@ -74,5 +94,7 @@ void SiteCommand(const char *args, const char *cwd, ReplyFn reply, void *ctx, in
 void SiteIdle(void);
 int SiteBusy(void);
 void SiteShutdown(void);
+/* Replaces the running agent with the app at newSpec and restarts. */
+OSErr AgentStartUpdate(FSSpec newSpec);
 
 #endif

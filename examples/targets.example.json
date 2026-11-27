@@ -1,4 +1,6 @@
 {
+  "include_legacy": true,
+  "auto_update": true,
   "default": "pbg3",
   "targets": {
     "pbg3": {
@@ -6,34 +8,80 @@
       "os": "9.2.2",
       "cpu": "G3 333 MHz",
       "host": "192.168.1.42",
-      "agent": {"port": 2121, "password": "${MACDBG_AGENT_PASSWORD}"},
-      "launchappl": {"port": 1984},
-      "ftp": {"port": 21, "user": "mac", "password": "${CLASSIC_MAC_FTP_PASSWORD}"}
+      "agent": {
+        "port": 2121,
+        "password": "${MACDBG_AGENT_PASSWORD}"
+      },
+      "launchappl": {
+        "port": 1984
+      },
+      "ftp": {
+        "port": 21,
+        "user": "mac",
+        "password": "${CLASSIC_MAC_FTP_PASSWORD}"
+      }
     },
     "pbg3-s4": {
       "extends": "pbg3",
       "root": "/Macintosh HD/S4",
-      "ftp": {"user": "MacSiedler"}
+      "ftp": {
+        "user": "MacSiedler"
+      }
     },
     "pm7600": {
       "name": "Power Mac 7600/120",
       "os": "8.6",
       "cpu": "604 120 MHz",
       "host": "192.168.1.43",
-      "agent": {"port": 2121}
+      "agent": {
+        "port": 2121
+      }
     },
     "imac-tiger": {
       "name": "iMac G4 (Tiger)",
       "os": "10.4.11",
       "host": "192.168.1.44",
-      "ssh": {"user": "dev", "legacy": true, "root": "/Users/dev/test"}
+      "ssh": {
+        "user": "dev",
+        "legacy": true,
+        "root": "/Users/dev/test"
+      }
     },
     "qemu-922": {
       "name": "QEMU mac99 Mac OS 9.2.2 (tools/emu-os9.sh)",
       "os": "9.2.2",
       "host": "127.0.0.1",
-      "agent": {"port": 12121},
-      "launchappl": {"port": 11984}
+      "agent": {
+        "port": 12121,
+        "launchappl_port": 11984
+      },
+      "launchappl": {
+        "port": 11984
+      }
+    }
+  },
+  "projects": {
+    "s4": {
+      "target": "pbg3",
+      "mac_dir": "/Macintosh HD/Spiele/S4",
+      "app": "S4PPC",
+      "repo": "~/Coding/Siedler4-PPC",
+      "build": "retro68/build-german-debug/S4PPC.bin",
+      "logs": [
+        "S4PPC-Debug.log",
+        "S4AUTOTEST.log"
+      ],
+      "launch": "agent"
+    },
+    "selftest": {
+      "target": "qemu-922",
+      "mac_dir": "/Ohne Titel/MacDbgTest",
+      "app": "MacDbgTest",
+      "repo": "~/Coding/macppc-debug-interface",
+      "build": "tests/macapp/build/MacDbgTest.bin",
+      "logs": [
+        "MacDbgTest.log"
+      ]
     }
   }
 }

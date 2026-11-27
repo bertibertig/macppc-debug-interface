@@ -48,7 +48,10 @@ ABOR STAT HELP SITE`. Kein aktiver Modus (`PORT` → 502).
 | `SITE QUIET s` | Agent wacht `s` Sekunden lang nur alle 2 s auf |
 | `SITE RESTART YES` / `SHUTDOWN YES` | flusht Volumes, dann Neustart/Ausschalten |
 | `SITE UPDATE pfad` | ersetzt den Agent durch die App unter `pfad` und startet sie (alte Kopie: `MacDbgAgent.old`) |
-| `SITE LOG` / `VERSION` / `BEEP` / `EXIT` / `HELP` | |
+| `SITE PROJECT` | aktuelles Projekt: `name= dir= app= launchappl_port=… <status>` |
+| `SITE PROJECT dir<TAB>app<TAB>name` | Projekt wählen (in `MacDbgAgent Prefs` gespeichert); `dir` = Agent-Pfad, `-` = Agent-Ordner |
+| `SITE VERSION` | `MacDbgAgent <version> build <id> PPC OpenTransport` (`id` = Hash der Agent-Quellen) |
+| `SITE LOG` / `BEEP` / `EXIT` / `HELP` | |
 
 Mehrzeilige Antworten: `200-TITEL`, Zeilen mit führendem Leerzeichen, `200 End`.
 
@@ -69,6 +72,24 @@ Client: u8 cmd (1 launch, 2 upgradeLauncher) | type[4] | creator[4]
         | u32 dataLen | u32 rsrcLen | data | rsrc          (Big Endian)
 Server: u32 result | wenn 0: u32 outLen | Inhalt der Datei "out"
 ```
+
+### Listener im MacDbgAgent (ab 0.2)
+
+Der Agent spricht dasselbe Protokoll auf `launchappl_port` (Prefs, Standard
+1984, `0` = aus). Unterschiede zu LaunchAPPLServer:
+
+- Die App wird in den Ordner des gewählten Projekts (`SITE PROJECT`) unter
+  dessen App-Namen geschrieben (ohne Projekt: Agent-Ordner, `Retro68App`);
+  `out` liegt daneben.
+- Alles nicht blockierend: Trennt der Client vorzeitig, läuft die App weiter
+  und der Port nimmt sofort die nächste Verbindung an. Während eine App
+  läuft, werden weitere Verbindungen abgewiesen.
+- `upgradeLauncher` (Befehl 2) mit Creator `MDbA` ersetzt den Agent selbst
+  (wie `SITE UPDATE`); andere Creator werden abgelehnt.
+- Ist der Port belegt (LaunchAPPLServer läuft), versucht der Agent es alle
+  10 s erneut.
+
+### LaunchAPPLServer
 
 Der Server schreibt seine Antwort blockierend (`OpenTptStream::write`).
 Trennt der Client vor dem App-Ende, hängt LaunchAPPLServer bis zum

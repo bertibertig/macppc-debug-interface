@@ -74,7 +74,7 @@ static void FinishTransfer(Session *s, const char *reply);
 
 /* ------------------------------------------------------------------ helpers */
 
-static EndpointRef OpenTCP(OSStatus *err)
+EndpointRef NetOpenTCP(OSStatus *err)
 {
     EndpointRef ep = OTOpenEndpoint(OTCreateConfiguration(kTCPName), 0, NULL, err);
     if (*err != noErr) return kOTInvalidEndpointRef;
@@ -83,7 +83,7 @@ static EndpointRef OpenTCP(OSStatus *err)
     return ep;
 }
 
-static OSStatus BindPort(EndpointRef ep, unsigned short port, OTQLen qlen)
+OSStatus NetBindPort(EndpointRef ep, unsigned short port, OTQLen qlen)
 {
     InetAddress addr, ret;
     TBind req, retBind;
@@ -103,7 +103,7 @@ static OSStatus BindPort(EndpointRef ep, unsigned short port, OTQLen qlen)
     return err;
 }
 
-static void CloseEp(EndpointRef *ep)
+void NetCloseEp(EndpointRef *ep)
 {
     if (*ep == kOTInvalidEndpointRef) return;
     OTSetNonBlocking(*ep);
@@ -116,7 +116,7 @@ static void CloseEp(EndpointRef *ep)
 }
 
 /* Accepts a pending connection on `listener` into a new endpoint. */
-static EndpointRef AcceptOn(EndpointRef listener, InetHost *peer, InetHost *local)
+EndpointRef NetAcceptOn(EndpointRef listener, InetHost *peer, InetHost *local)
 {
     TCall call;
     InetAddress caddr;
@@ -152,7 +152,7 @@ static EndpointRef AcceptOn(EndpointRef listener, InetHost *peer, InetHost *loca
     return ep;
 }
 
-static void IPString(InetHost ip, char *out)
+void NetIPString(InetHost ip, char *out)
 {
     sprintf(out, "%lu.%lu.%lu.%lu", (ip >> 24) & 255, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
 }
@@ -176,11 +176,11 @@ static int gListenFailures;
 static OSStatus OpenListener(void)
 {
     OSStatus err;
-    gListener = OpenTCP(&err);
+    gListener = NetOpenTCP(&err);
     if (err) return err;
-    err = BindPort(gListener, gPrefs.port, 4);
+    err = NetBindPort(gListener, gPrefs.port, 4);
     if (err) {
-        CloseEp(&gListener);
+        NetCloseEp(&gListener);
         if (gListenFailures++ % 15 == 0) LogLine("port %u busy (%ld), retrying", gPrefs.port, (long)err);
         gNextListenTry = TickCount() + 120;
         return err;
@@ -190,7 +190,7 @@ static OSStatus OpenListener(void)
         if (OTInetGetInterfaceInfo(&info, kDefaultInetInterface) == noErr) gLocalIP = info.fAddress;
     }
     char ip[20];
-    IPString(gLocalIP, ip);
+    NetIPString(gLocalIP, ip);
     LogLine("listening on %s:%u (passive %u-%u)", ip, gPrefs.port, gPrefs.pasvLow, gPrefs.pasvHigh);
     StatusDirty();
     return noErr;
@@ -209,10 +209,10 @@ static void CloseSession(Session *s, const char *why)
 {
     if (s->xfer) FinishTransfer(s, NULL);
     CloseData(s);
-    CloseEp(&s->pasvEp);
-    CloseEp(&s->ctrl);
+    NetCloseEp(&s->pasvEp);
+    NetCloseEp(&s->ctrl);
     char ip[20];
-    IPString(s->peerIP, ip);
+    NetIPString(s->peerIP, ip);
     LogLine("session %s closed (%s)", ip, why);
     s->used = 0;
     StatusDirty();
@@ -222,7 +222,7 @@ void NetShutdown(void)
 {
     for (int i = 0; i < MAX_SESSIONS; i++)
         if (gSessions[i].used) CloseSession(&gSessions[i], "agent quits");
-    CloseEp(&gListener);
+    NetCloseEp(&gListener);
     CloseOpenTransport();
 }
 
@@ -271,7 +271,7 @@ static void Replyf(Session *s, const char *fmt, const char *arg)
 
 static void CloseData(Session *s)
 {
-    CloseEp(&s->dataEp);
+    NetCloseEp(&s->dataEp);
     s->dataConnected = 0;
     s->dataClosing = 0;
 }
@@ -316,16 +316,16 @@ static void FinishTransfer(Session *s, const char *reply)
 static int OpenPasv(Session *s)
 {
     OSStatus err;
-    CloseEp(&s->pasvEp);
+    NetCloseEp(&s->pasvEp);
     CloseData(s);
     int span = gPrefs.pasvHigh - gPrefs.pasvLow + 1;
     for (int tries = 0; tries < span; tries++) {
         unsigned short port = gNextPasv;
         gNextPasv = (gNextPasv >= gPrefs.pasvHigh) ? gPrefs.pasvLow : gNextPasv + 1;
-        s->pasvEp = OpenTCP(&err);
+        s->pasvEp = NetOpenTCP(&err);
         if (err) return 0;
-        if (BindPort(s->pasvEp, port, 1) == noErr) { s->pasvPort = port; return 1; }
-        CloseEp(&s->pasvEp);
+        if (NetBindPort(s->pasvEp, port, 1) == noErr) { s->pasvPort = port; return 1; }
+        NetCloseEp(&s->pasvEp);
     }
     return 0;
 }
@@ -550,10 +550,10 @@ static void PumpRecv(Session *s)
 static void DataIdle(Session *s)
 {
     if (s->pasvEp != kOTInvalidEndpointRef && !s->dataConnected && OTLook(s->pasvEp) == T_LISTEN) {
-        s->dataEp = AcceptOn(s->pasvEp, NULL, NULL);
+        s->dataEp = NetAcceptOn(s->pasvEp, NULL, NULL);
         if (s->dataEp != kOTInvalidEndpointRef) {
             s->dataConnected = 1;
-            CloseEp(&s->pasvEp);
+            NetCloseEp(&s->pasvEp);
         }
     }
     if (s->dataClosing) {
@@ -990,13 +990,13 @@ void NetIdle(void)
         } else {
             memset(s, 0, sizeof *s);
             s->ctrl = s->pasvEp = s->dataEp = kOTInvalidEndpointRef;
-            s->ctrl = AcceptOn(gListener, &s->peerIP, &s->localIP);
+            s->ctrl = NetAcceptOn(gListener, &s->peerIP, &s->localIP);
             if (s->ctrl != kOTInvalidEndpointRef) {
                 char ip[20];
                 s->used = 1;
                 strcpy(s->cwd, "/");
                 s->lastActivity = TickCount();
-                IPString(s->peerIP, ip);
+                NetIPString(s->peerIP, ip);
                 LogLine("session from %s", ip);
                 Reply(s, "220 MacDbgAgent " AGENT_VERSION " ready");
                 StatusDirty();

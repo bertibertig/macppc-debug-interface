@@ -4,11 +4,13 @@ dependencies. Every op in ops.OPS becomes a tool."""
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
+import time
 import traceback
 
-from . import __version__
+from . import __version__, jobs, update
 from .ops import OPS, Image, OpError, REQUIRED
 
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -17,7 +19,11 @@ INSTRUCTIONS = (
     "OS X 10.0-10.4 via ssh). Start with `targets` and `status`. Long runs "
     "(launchappl_run, wait_exit, shell background) return a job id: poll with job_wait. "
     "Remote paths are POSIX style; '/' on the agent lists volumes; target 'root' is "
-    "prepended. Record results with run_mark and commit with `commit`.")
+    "prepended. Record results with run_mark and commit with `commit`. Ports are registered "
+    "as projects: `projects`, `project_select`, `project_run` (upload + launch in the "
+    "project's Mac folder, logs collected), `project_status`. The agent is updated "
+    "automatically when it differs from this checkout; `framework_update` pulls, tests, "
+    "rebuilds and rolls out bug fixes of macdbg itself.")
 
 _JSON_TYPES = {str: "string", int: "integer", float: "number", bool: "boolean", list: "array"}
 
@@ -47,6 +53,7 @@ class Server:
     def __init__(self, out=sys.stdout):
         self.out = out
         self.lock = threading.Lock()
+        self.active = 0
 
     def send(self, message: dict):
         with self.lock:
@@ -65,6 +72,8 @@ class Server:
         if missing:
             return {"content": [{"type": "text", "text": f"missing arguments: {missing}"}],
                     "isError": True}
+        with self.lock:
+            self.active += 1
         try:
             result = spec.func(**arguments)
         except OpError as error:
@@ -72,6 +81,9 @@ class Server:
         except Exception as error:
             return {"content": [{"type": "text", "text": f"{type(error).__name__}: {error}\n"
                                  + traceback.format_exc(limit=4)}], "isError": True}
+        finally:
+            with self.lock:
+                self.active -= 1
         content = []
         if isinstance(result, Image):
             png = result.pop("png_base64")
@@ -91,7 +103,7 @@ class Server:
                 version = params.get("protocolVersion")
                 result = {"protocolVersion": version if version in PROTOCOL_VERSIONS
                           else PROTOCOL_VERSIONS[0],
-                          "capabilities": {"tools": {"listChanged": False}},
+                          "capabilities": {"tools": {"listChanged": True}},
                           "serverInfo": {"name": "macdbg", "version": __version__},
                           "instructions": INSTRUCTIONS}
             elif method == "ping":
@@ -111,7 +123,28 @@ class Server:
             self.send({"jsonrpc": "2.0", "id": msg_id,
                        "error": {"code": -32603, "message": str(error)}})
 
-    def run(self, stream=sys.stdin):
+    def restart_when_idle(self):
+        """After framework_update changed the host code: re-exec on the new
+        code once no tool call and no job runs (stdin/stdout stay connected)."""
+        while True:
+            time.sleep(1)
+            if not update.RESTART_PENDING:
+                continue
+            with self.lock:
+                busy = self.active or any(j["state"] == "running" for j in jobs.all_jobs())
+                if not busy:
+                    self.out.flush()
+                    os.environ["MACDBG_MCP_RESTARTED"] = "1"
+                    os.execv(sys.executable, [sys.executable, "-m", "macdbg", "mcp"])
+
+    def run(self, stream=None):
+        if stream is None:
+            # unbuffered: nothing read ahead is lost when restart_when_idle re-execs
+            raw = sys.stdin.buffer.raw
+            stream = iter(lambda: raw.readline().decode("utf-8", "replace"), "")
+            threading.Thread(target=self.restart_when_idle, daemon=True).start()
+            if os.environ.pop("MACDBG_MCP_RESTARTED", None):
+                self.send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
         for line in stream:
             line = line.strip()
             if not line:
