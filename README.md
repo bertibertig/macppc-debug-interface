@@ -8,7 +8,7 @@ oder als **MCP-Server** für Claude Code.
 |---|---|
 | `macdbg/` | Host-Werkzeug (Python ≥ 3.10, keine Abhängigkeiten): CLI, MCP-Server, TUI, natives Retro68-LaunchAPPL-Protokoll, FTP-Client, eigener Host-FTP-Server, ssh für OS X, Run-Records + Commits |
 | `agent/` | **MacDbgAgent** (C, Retro68, PowerPC, Open Transport): eigener FTP-Server für Classic Mac OS mit `SITE`-Erweiterungen für Prozesse, Screenshots, Maus/Tastatur, Systeminfo, Selbst-Update, plus LaunchAPPL-kompatibler Listener (Port 1984), der Apps in den Ordner des gewählten Projekts legt |
-| `dist/MacDbgAgent-0.3.0.bin` | Das Paket für den Mac (MacBinary II) |
+| `dist/MacDbgAgent-0.3.1.bin` | Das Paket für den Mac (MacBinary II) |
 | `tools/macdbg-setup` | Host-Setup: prüft Voraussetzungen, baut den Agent, öffnet die TUI |
 | `docs/CONCEPT.md` | Konzept, Architektur, Fahrplan |
 | `docs/PROTOCOL.md` | Agent-Protokoll (FTP + SITE), LaunchAPPL-Protokoll, Bildformat |
@@ -37,7 +37,7 @@ selbst der FTP-Server (Port 2121) und ersetzt mit seinem LaunchAPPL-Listener
 (Port 1984) auch LaunchAPPLServer. RumpusFTP/LaunchAPPLServer werden nur
 noch für den allerersten Transport gebraucht (oder gar nicht, per Diskette/CD).
 
-1. `dist/MacDbgAgent-0.3.0.bin` auf den Mac bringen — eine der Varianten:
+1. `dist/MacDbgAgent-0.3.1.bin` auf den Mac bringen — eine der Varianten:
    - per laufendem LaunchAPPLServer: `macdbg agent_deploy --method launchappl`
      (startet den Agent direkt; LaunchAPPL bleibt belegt, solange er läuft),
    - per RumpusFTP/anderem FTP: `macdbg agent_deploy --method ftp`, dann auf
@@ -150,6 +150,12 @@ beim Hochfahren starten (nach `--delay` s, mit Absturzerkennung);
 `--enabled false` schaltet es ab, `--now` startet sofort zum Ausprobieren.
 Agent-Neustarts und -Updates starten die App nicht erneut. Der Zustand
 steht in `project_status`.
+
+**Uhr (ab 0.3.1):** Das Kontrollfeld „Datum & Uhrzeit“ nimmt aktuelle
+Jahreszahlen nicht an, die Uhr selbst läuft aber bis 06.02.2040.
+`macdbg clock` zeigt Mac- und Host-Zeit, `macdbg clock --set true` stellt die
+Mac-Uhr auf die Host-Ortszeit (oder `--value "YYYY-MM-DD HH:MM:SS"`).
+QEMU übernimmt bei jedem Start die Host-Uhr, echte Macs behalten die Zeit.
 
 **LaunchAPPLServer:** Der Agent-Listener ersetzt ihn. Läuft er trotzdem und
 belegt Port 1984: `macdbg site --command "PREF launchappl_takeover 1"`

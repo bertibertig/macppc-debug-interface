@@ -20,6 +20,7 @@
 #include <Patches.h>
 #include <Traps.h>
 #include <Script.h>
+#include <DateTimeUtils.h>
 
 /* deferred actions (run after the reply went out) */
 static int gPendingAction; /* 1 restart, 2 shutdown, 3 quit agent, 4 start update + quit */
@@ -646,6 +647,7 @@ static const char *kHelp[] = {
     "REC START|STOP|DUMP [from]  record mouse/button/keys at 100 Hz",
     "PREF key value  change a setting (MacDbgAgent Prefs)",
     "AUTOSTART [ON [path]|OFF|NOW]  launch the project app when the Mac boots",
+    "TIME [SET YYYY-MM-DD HH:MM:SS]  read/set the clock (local time, 1904-2040, no control panel limit)",
     "LOG / VERSION / BEEP / EXIT",
     NULL};
 
@@ -754,6 +756,31 @@ void SiteCommand(const char *args, const char *cwd, ReplyFn reply, void *ctx, in
             if (FlushVol(NULL, vpb.volumeParam.ioVRefNum) == noErr) n++;
         }
         snprintf(line, sizeof line, "200 flushed %d volume(s)", n);
+        reply(ctx, line);
+    } else if (!strcmp(verb, "TIME")) {
+        /* The Date & Time control panel refuses recent years (Y2K-era limit), but the
+           clock itself is an unsigned 32-bit count of seconds since 1904 and
+           runs until 2040-02-06: SetDateTime takes those dates fine. */
+        unsigned long secs;
+        DateTimeRec d;
+        if (!strncasecmp(rest, "SET", 3)) {
+            int y, mo, da, h, mi, se;
+            if (sscanf(rest + 3, " %d-%d-%d %d:%d:%d", &y, &mo, &da, &h, &mi, &se) != 6 ||
+                y < 1904 || y > 2040 || mo < 1 || mo > 12 || da < 1 || da > 31 ||
+                h < 0 || h > 23 || mi < 0 || mi > 59 || se < 0 || se > 59) {
+                reply(ctx, "501 TIME SET YYYY-MM-DD HH:MM:SS (1904-2040)");
+                return;
+            }
+            memset(&d, 0, sizeof d);
+            d.year = y; d.month = mo; d.day = da; d.hour = h; d.minute = mi; d.second = se;
+            DateToSeconds(&d, &secs);
+            OSErr err = SetDateTime(secs);
+            if (err) { snprintf(line, sizeof line, "550 SetDateTime error %d", err); reply(ctx, line); return; }
+        }
+        GetDateTime(&secs);
+        SecondsToDate(secs, &d);
+        snprintf(line, sizeof line, "200 %04d-%02d-%02d %02d:%02d:%02d secs=%lu", d.year, d.month, d.day,
+                 d.hour, d.minute, d.second, secs);
         reply(ctx, line);
     } else if (!strcmp(verb, "QUIET")) {
         long secs = atol(rest);

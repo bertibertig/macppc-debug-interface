@@ -4,6 +4,7 @@ conversion, profile parsing, memory summary, scenario expectations."""
 import os
 import struct
 import tempfile
+import time
 import unittest
 import zlib
 
@@ -104,6 +105,15 @@ class ExpectationTest(unittest.TestCase):
 
     def test_crash_fails_clean_exit(self):
         self.assertFalse(self.check({}, [], app_state="crashed")["clean exit"])
+
+
+class ClockTest(unittest.TestCase):
+    def test_mac_time_arg(self):
+        from macdbg import ops
+        when = time.mktime((2026, 11, 28, 1, 2, 3, 0, 0, -1))
+        self.assertEqual(ops.mac_time_arg(when), "2026-11-28 01:02:03")
+        with self.assertRaises(ops.OpError):
+            ops.mac_time_arg(time.mktime((2041, 1, 1, 0, 0, 0, 0, 0, -1)))
 
 
 if __name__ == "__main__":

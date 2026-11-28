@@ -638,6 +638,28 @@ def op_quiet(target=None, seconds=120):
         return a.site(f"QUIET {seconds}")
 
 
+def mac_time_arg(when: float | None = None) -> str:
+    """Host local time as the argument of SITE TIME SET (the Mac clock keeps local time)."""
+    stamp = time.localtime(time.time() if when is None else when)
+    if not 1904 <= stamp.tm_year <= 2040:
+        raise OpError(f"the classic Mac clock covers 1904-2040, not {stamp.tm_year}")
+    return time.strftime("%Y-%m-%d %H:%M:%S", stamp)
+
+
+@op("control", "Read the Mac clock; set=true sets it to the host's local time. Works for dates the "
+    "Date & Time control panel refuses (the clock itself runs until 2040-02-06).",
+    target=TARGET, set=Param(bool, False, "set the clock to the host time"),
+    value=Param(str, "", "explicit 'YYYY-MM-DD HH:MM:SS' instead of the host time"))
+def op_clock(target=None, set=False, value=""):
+    t = _target(target)
+    with agent(t) as a:
+        before = a.site("TIME")
+        if not (set or value):
+            return {"mac": before, "host": mac_time_arg()}
+        after = a.site(f"TIME SET {value or mac_time_arg()}")
+    return {"before": before, "after": after}
+
+
 @op("control", "Send a raw SITE command to the agent (SITE HELP lists them).", target=TARGET,
     command=Param(str, REQUIRED, "e.g. HELP, INFO, BEEP"))
 def op_site(target=None, command=""):

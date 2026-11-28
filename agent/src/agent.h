@@ -9,7 +9,7 @@
 #include <OpenTransportProviders.h>
 #include <Processes.h>
 
-#define AGENT_VERSION "0.3.0"
+#define AGENT_VERSION "0.3.1"
 #ifndef AGENT_BUILD
 #define AGENT_BUILD "dev"
 #endif
