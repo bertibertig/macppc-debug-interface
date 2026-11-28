@@ -1,5 +1,7 @@
 # macppc-debug-interface
 
+Deutsch | [English](README.en.md)
+
 Testen, debuggen, fernsteuern, committen und Dateien übertragen für Spiele-
 und Programm-Ports auf PowerPC-Macs mit **Classic Mac OS (8.6 – 9.2.2)** —
 von einem Linux-Rechner aus, per CLI, TUI oder als **MCP-Server** für
@@ -31,8 +33,8 @@ Debug-Bibliothek, Eingaben und Screenshots auch nativ unter OS X gehen.
 | `agent/` | **MacDbgAgent** (C, Retro68, PowerPC, Open Transport): eigener FTP-Server für Classic Mac OS mit `SITE`-Erweiterungen für Prozesse, Screenshots, Maus/Tastatur, Systeminfo, Selbst-Update, plus LaunchAPPL-kompatibler Listener (Port 1984), der Apps in den Ordner des gewählten Projekts legt |
 | `dist/MacDbgAgent-0.3.1.bin` | Das Paket für den Mac (MacBinary II) |
 | `tools/macdbg-setup` | Host-Setup: prüft Voraussetzungen, baut den Agent, öffnet die TUI |
-| `docs/CONCEPT.md` | Konzept, Architektur, Fahrplan |
-| `docs/PROTOCOL.md` | Agent-Protokoll (FTP + SITE), LaunchAPPL-Protokoll, Bildformat |
+| `docs/CONCEPT.md` | Konzept, Architektur, Fahrplan ([English](docs/CONCEPT.en.md)) |
+| `docs/PROTOCOL.md` | Agent-Protokoll (FTP + SITE), LaunchAPPL-Protokoll, Bildformat ([English](docs/PROTOCOL.en.md)) |
 
 ![TUI](docs/screenshots/tui.png)
 
@@ -52,7 +54,8 @@ tools/macdbg-setup        # Prüfung, Agent-Build, dann die TUI
 Ohne Installation geht alles auch als `python3 -m macdbg …` im Repo-Ordner.
 **TUI öffnen:** `macdbg tui` (bzw. `python3 -m macdbg tui`).
 
-Prüft Python, Retro68, ssh, baut den Agent bei Bedarf und öffnet die TUI:
+`tools/macdbg-setup` prüft Python, Retro68, ssh, baut den Agent bei Bedarf
+und öffnet die TUI:
 Ziel anlegen (`n`) oder die bestehende `classic-mac-hardware`-Konfiguration
 importieren (`m`), pingen (`p`/`w`), Self-Test (`t`), Agent ausrollen (`d`),
 Host-FTP-Server (`f`).

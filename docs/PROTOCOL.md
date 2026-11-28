@@ -1,3 +1,5 @@
+Deutsch | [English](PROTOCOL.en.md)
+
 # Protokolle
 
 ## MacDbgAgent (TCP 2121)

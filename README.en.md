@@ -1,0 +1,293 @@
+# macppc-debug-interface
+
+[Deutsch](README.md) | English
+
+Test, debug, remote-control, commit and transfer files for game and
+application ports on PowerPC Macs running **Classic Mac OS (8.6 – 9.2.2)** —
+from a Linux machine, via CLI, TUI or as an **MCP server** for Claude Code.
+Support for **Mac OS X up to 10.4** is a goal (see "Supported systems").
+
+## Supported systems
+
+| System | Status | Via |
+|---|---|---|
+| Mac OS 9.2.2 (PowerPC) | **supported** — fully tested in QEMU; on a PowerBook G3 (Lombard) files, processes, screenshots, clock, agent update and autostart after a restart were checked | MacDbgAgent |
+| Mac OS 8.6 – 9.2.1 (PowerPC) | should work (same APIs, Open Transport required), **not tested** | MacDbgAgent |
+| Mac OS X 10.0 – 10.4 (PowerPC) | **not supported yet — a goal.** An ssh backend (shell, processes, files, screenshots, crash logs) exists but has never been tested against a real OS X. Agent features (debug library, input, recording, profiler) are not available there. | ssh (planned: Carbon build of the agent) |
+| Classic environment under OS X ≤ 10.4 | not tested | MacDbgAgent |
+| 68k Macs | not supported (the agent is PowerPC-only) | — |
+
+Host: Linux with Python ≥ 3.10 (no other dependencies). Building the agent
+and your own ports needs [Retro68](https://github.com/autc04/Retro68); if
+you only use the ready-made `.bin` from the release, you don't need it.
+
+**Goals for OS X:** test the ssh backend against 10.4 Tiger (and 10.2/10.3
+with legacy algorithms), transfer and start builds over ssh, collect logs
+and crash reports; after that a Carbon build of MacDbgAgent, so the debug
+library, input and screenshots also work natively on OS X.
+
+| Part | What |
+|---|---|
+| `macdbg/` | Host tool (Python ≥ 3.10, no dependencies): CLI, MCP server, TUI, native Retro68 LaunchAPPL protocol, FTP client, its own host FTP server, ssh for OS X, run records + commits |
+| `agent/` | **MacDbgAgent** (C, Retro68, PowerPC, Open Transport): its own FTP server for Classic Mac OS with `SITE` extensions for processes, screenshots, mouse/keyboard, system info, self-update, plus a LaunchAPPL-compatible listener (port 1984) that puts apps into the selected project's folder |
+| `dist/MacDbgAgent-0.3.1.bin` | The package for the Mac (MacBinary II) |
+| `tools/macdbg-setup` | Host setup: checks prerequisites, builds the agent, opens the TUI |
+| `docs/CONCEPT.en.md` | Concept, architecture, roadmap ([Deutsch](docs/CONCEPT.md)) |
+| `docs/PROTOCOL.en.md` | Agent protocol (FTP + SITE), LaunchAPPL protocol, image format ([Deutsch](docs/PROTOCOL.md)) |
+
+![TUI](docs/screenshots/tui.png)
+
+![MacDbgAgent on Mac OS 9.2.2 (QEMU), captured with `macdbg screenshot`](docs/screenshots/agent-qemu-os922.png)
+
+## Installation
+
+Host (Linux):
+
+```bash
+git clone https://github.com/bertibertig/macppc-debug-interface
+cd macppc-debug-interface
+pip install -e .          # provides the `macdbg` command (optional)
+tools/macdbg-setup        # checks, agent build, then the TUI
+```
+
+Without installing, everything also works as `python3 -m macdbg …` in the
+repo folder. **Open the TUI:** `macdbg tui` (or `python3 -m macdbg tui`).
+
+`tools/macdbg-setup` checks Python, Retro68 and ssh, builds the agent if
+needed and opens the TUI: add a target (`n`) or import the existing
+`classic-mac-hardware` configuration (`m`), ping (`p`/`w`), self-test
+(`t`), deploy the agent (`d`), host FTP server (`f`).
+
+Mac (OS 8.6 – 9.2.2):
+
+**No** FTP server has to be installed on the Mac: MacDbgAgent is itself the
+FTP server (port 2121), and with its LaunchAPPL listener (port 1984) it also
+replaces LaunchAPPLServer. RumpusFTP/LaunchAPPLServer are only needed for
+the very first transfer (or not at all, via floppy/CD).
+
+1. Get `dist/MacDbgAgent-0.3.1.bin` onto the Mac — one of these ways:
+   - via a running LaunchAPPLServer: `macdbg agent_deploy --method launchappl`
+     (starts the agent directly; LaunchAPPL stays busy while it runs),
+   - via RumpusFTP/another FTP server: `macdbg agent_deploy --method ftp`,
+     then decode it on the Mac with StuffIt Expander,
+   - floppy/CD/Fetch: transfer the `.bin` and open it with StuffIt Expander.
+2. Start `MacDbgAgent` and put it into the Startup Items folder in the
+   System Folder („Startobjekte“ on German systems), so it starts with the
+   Mac. Updates replace it there in place.
+   On first start it creates `MacDbgAgent Prefs` (port 2121, passive ports
+   2122–2129, optional password).
+3. From then on `macdbg` keeps the agent up to date by itself (see
+   "Projects and updates").
+4. For the LaunchAPPL listener, quit LaunchAPPLServer or remove it from
+   Startup Items (both want port 1984).
+
+**The agent doesn't start by itself after booting?** Typical reason: at
+startup the Finder wants to mount server volumes (AFP) and waits for a
+password or the Keychain. These volumes are aliases (type `srvr`) in
+`System Folder/Servers` (`Systemordner/Server` on German systems); move them
+out of the System Folder and the Mac boots without asking. Double-clicking
+the alias still mounts the volume by hand.
+
+OS X 10.x (not tested yet, see above): turn on "Remote Login" (sshd), add
+an `ssh` entry to the target (`"legacy": true` for the old algorithms of
+10.2–10.4).
+
+## Targets
+
+`~/.config/macdbg/targets.json` (example: `examples/targets.example.json`).
+Passwords as `${VAR}` from the environment. The machines from
+`~/.config/classic-mac-hardware/machines.json` are merged in underneath
+(`targets_import` only creates the shell, passwords are not copied).
+
+## Projects and updates
+
+Ports are registered as projects (target, folder and app name on the Mac,
+repo, build, logs) — Claude picks for itself what it is working on:
+
+```bash
+macdbg project_add --name s4 --target powerbook-g3 --mac-dir "/Macintosh HD/Spiele/S4" \
+    --app S4PPC --repo ~/Coding/Siedler4-PPC --build retro68/build-german-debug/S4PPC.bin \
+    --logs S4PPC-Debug.log S4AUTOTEST.log
+macdbg projects                      # list + current project
+macdbg project_select --name s4      # remembers the choice, agent puts LaunchAPPL uploads into mac_dir/app
+macdbg project_run                   # in the repo: upload build, start, wait for the end, fetch logs
+macdbg project_status
+LaunchAPPL -e tcp --tcp-address <Mac> S4PPC.bin   # the unmodified Retro68 client lands in the S4 folder
+```
+
+Without `--project`, the project whose repo contains the working directory
+applies, otherwise the last selection. No more copying LaunchAPPLServer
+into game folders. In the TUI: `l` list, `g` select, `a` add/edit,
+`r` run, `u` framework update.
+
+Updates: the agent's build id is a hash of its sources. If the agent on a
+Mac differs, `project_select`/`project_run` replace it automatically
+(`SITE UPDATE`, a few seconds). `macdbg framework_update` fetches new
+commits (`git pull --ff-only`), tests, rebuilds the agent, rolls it out and
+restarts the MCP server on the new code. `framework_version` shows the
+state.
+
+## Debugging and testing (since 0.3)
+
+**Client library** (`client/macdbg.c` + `macdbg.h`, statically linked):
+the app writes through the agent's debug area — without network code.
+Without an agent every call is a cheap no-op, so release builds can keep
+it.
+
+```c
+MDB_Init("S4PPC");                  // once at startup
+MDB_Log("loaded %s", map);          // live log, survives crashes
+MDB_Checkpoint("mission-loaded");   // test scenarios wait for these
+MDB_VAR(gold, MDB_T_I32);           // macdbg dbg_get / dbg_set
+MDB_SetCommandHandler(OnCommand);   // macdbg dbg_cmd "goto 3"
+MDB_ASSERT(units >= 0);
+MDB_Poll();                         // every frame: commands, memory, profiler
+```
+
+CMake: `add_subdirectory(<repo>/client macdbg)` and `target_link_libraries(App macdbg)`;
+for the profiler build the app (not the library) with
+`-finstrument-functions -finstrument-functions-exclude-file-list=macdbg`.
+
+```bash
+macdbg dbg_state                     # running / exited / crashed (crash detected)
+macdbg dbg_log --follow 30           # live log; dbg_checkpoints, wait_checkpoint, wait_log
+macdbg dbg_cmd --text "fib 18"       # command to the app; dbg_vars / dbg_get / dbg_set
+macdbg mem_history                   # memory history of app heap and partition, leak warning
+macdbg profile_start; macdbg profile_report   # function times with XCOFF symbols + profile.folded (flame graph)
+macdbg rec_start; macdbg rec_stop --name intro  # record real input on the Mac (100 Hz) …
+macdbg replay --file .macdbg/recordings/intro.json   # … and play it back
+macdbg screen_compare --reference ref/menu.png --region 0 0 640 480
+macdbg state_save --name level3; macdbg state_restore --name level3   # save games (project field state)
+macdbg project_test                  # all scenarios in <repo>/macdbg-scenarios/*.json
+macdbg project_matrix                # the same on several Macs in parallel (project field matrix)
+macdbg video_start / video_stop      # recording via ffmpeg (target field video, e.g. a capture card)
+macdbg power --action cycle --confirm YES   # smart plug (shelly/tasmota) or command
+```
+
+**Scenario** (`macdbg scenario_new --name smoke` creates a skeleton):
+
+```json
+{"state": "level3", "video": false, "profile": false,
+ "steps": [{"wait_checkpoint": "started", "timeout": 60},
+           {"click": [320, 240]}, {"key": "return"}, {"type": "hallo"},
+           {"replay": "../.macdbg/recordings/intro.json"},
+           {"wait_log": "map loaded", "timeout": 30},
+           {"cmd": "ping", "expect": "pong"}, {"set": {"gold": 500}}, {"expect_var": {"gold": "500"}},
+           {"compare": "menu", "region": [0, 0, 640, 480], "tolerance": 0.02}],
+ "expect": {"exit": "clean", "no_asserts": true, "log_absent": ["ERROR"], "max_seconds": 300,
+            "min_free_percent": 10, "no_leak": true}}
+```
+
+Reference images live in `macdbg-scenarios/ref/` (created on the first
+run, `--update-refs` renews them). If the Mac freezes (the agent stops
+answering), this is detected and, with `auto_power_cycle` (project) or
+`power.auto` (target), the power is switched off and on; the run waits
+until the agent is back.
+
+**Autostart:** `macdbg project_autostart` makes the agent start the project
+app at boot (after `--delay` s, with crash detection); `--enabled false`
+turns it off, `--now` starts it right away to try it out. Agent restarts
+and updates don't start the app again. The state is shown in
+`project_status`.
+
+**Clock (since 0.3.1):** the Date & Time control panel does not accept
+current years, but the clock itself runs until 2040-02-06. `macdbg clock`
+shows Mac and host time, `macdbg clock --set true` sets the Mac clock to
+the host's local time (or `--value "YYYY-MM-DD HH:MM:SS"`). QEMU takes the
+host clock at every start; real Macs keep the time.
+
+**LaunchAPPLServer:** the agent listener replaces it. If it still runs and
+occupies port 1984: `macdbg site --command "PREF launchappl_takeover 1"`
+makes the agent quit it.
+
+## CLI
+
+```bash
+macdbg status --target pbg3
+macdbg put --local build/S4PPC.bin --remote "/Macintosh HD/S4/"      # .bin -> both forks + type/creator
+macdbg app_launch --path "/Macintosh HD/S4/S4PPC"
+macdbg tail --path "/Macintosh HD/S4/S4PPC-Debug.log" --offset 0
+macdbg screenshot --local shot.png
+macdbg click --x 512 --y 384 --count 2
+macdbg key --code 13 --char w --mods cmd
+macdbg app_quit --who S4PPC
+macdbg launchappl_run --binary build/App.bin                          # Retro68-compatible, without the timeout lock
+macdbg run_mark --result pass --notes "Intro + menu ok"
+macdbg commit --message "Fix palette fade" --add-all                  # with Tested-on trailer
+macdbg ftpd_serve --root ./share --port 2100                          # own host FTP server
+```
+
+`macdbg --help` lists all commands, `macdbg <command> --help` their
+parameters (without installing: `python3 -m macdbg` in the repo or
+`PYTHONPATH=/path/to/repo`).
+
+## MCP (Claude Code)
+
+```bash
+claude mcp add --scope user macdbg --env PYTHONPATH=/path/to/macppc-debug-interface -- python3 -m macdbg mcp
+```
+
+Inside the repo folder itself the bundled `.mcp.json` is enough. Every CLI
+command is a tool (same parameters). After an update of macdbg restart the
+MCP server (or use `framework_update`), otherwise it keeps running with the
+old code. Long runs (`launchappl_run`, `wait_exit`, `shell --background`)
+return a job id → `job_wait`. `screenshot` also returns the PNG directly as
+an image.
+
+## Building the agent
+
+```bash
+tools/build-agent.sh      # agent/build/MacDbgAgent.bin
+tools/package.sh          # dist/MacDbgAgent-<version>.bin
+tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU with the agent (ports 12121, 2122-2129, 11984); stop / cycle
+```
+
+## Tests
+
+```bash
+python3 -m unittest discover tests
+```
+
+Status 0.3.1 (2026-11-28): 30 host unit tests pass. `SITE TIME`/`clock`
+checked in QEMU (up to 2040-02-06 06:28:15, file dates correct afterwards).
+**First real hardware:** PowerBook G3 Lombard, Mac OS 9.2.2 (German): agent
+update 0.3.0 → 0.3.1, directories, MacBinary up-/download of both forks,
+rename/move, delete, GETINFO, PS, INFO, SHOT, clock set to 2026 (kept
+across a restart), restart via `SITE RESTART` with the agent in Startup
+Items (reachable again after ~80 s). Not yet checked on real hardware:
+`project_run`, debug library, recording/playback, profiler, scenarios.
+
+Status 0.3 (2026-11-27): 29 host unit tests pass. Checked in QEMU: client
+library (log, checkpoints, variables, commands, memory), profiler with
+symbol names and times, crash detection, scenario with click/keys/
+variables/image compare, recording real input (QEMU monitor
+`sendkey`/`mouse_button`) and exact playback including Shift, saving/
+restoring game state (with resource fork), matrix with a reachable and an
+unreachable target, video (ffmpeg), freeze → detection → power cycle
+(`tools/emu-os9.sh stop/start`) → agent back, autostart on/off across
+restarts, only one agent with a duplicate startup item. Not checked:
+taking over a running LaunchAPPLServer (not in the image), smart plugs,
+real hardware.
+
+Status 0.2 (2026-11-27): 20 host unit tests pass. Checked in QEMU:
+automatic agent update 0.1 → 0.2, `project_run` (upload into the project
+folder, end detected, logs in the run record), unmodified Retro68
+`LaunchAPPL -e tcp` against the agent listener (app in the project folder,
+`out` returned, early abort without port lock), `framework_update` with
+rebuild and rollout. `tests/macapp/` is a small test app for this.
+
+Status 0.1 (2026-11-27): host unit tests (MacBinary, host ftpd, LaunchAPPL
+against a fake server, PNG, MCP) pass. Agent checked in QEMU (Mac OS
+9.2.2, G3): FTP transfers (1 MB binary identical), MacBinary upload/
+download (forks + type identical), SETTYPE/GETINFO, rename/move, PS,
+LAUNCH, QUITAPP, SHOT (1024×768), mouse/click/double-click, Cmd keys,
+SITE UPDATE, LaunchAPPLServer via the native client (Retro68
+AutomatedTests `Log`, `File`). **Not yet on real hardware** and not tested
+on 8.6 / OS X.
+
+## Security
+
+The agent, LaunchAPPLServer and the host ftpd are meant for a trusted LAN:
+without a password the agent gives full file system access and starts
+programs. Set a password in `MacDbgAgent Prefs` (System Folder/Preferences)
+and don't expose the ports to the internet.

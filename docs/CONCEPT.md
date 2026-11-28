@@ -1,3 +1,5 @@
+Deutsch | [English](CONCEPT.en.md)
+
 # macppc-debug-interface — Konzept
 
 Ein Werkzeug, mit dem ein Agent (Claude Code per MCP) oder ein Mensch (per

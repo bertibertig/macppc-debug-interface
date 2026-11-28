@@ -1,0 +1,160 @@
+[Deutsch](PROTOCOL.md) | English
+
+# Protocols
+
+## MacDbgAgent (TCP 2121)
+
+Standard FTP (RFC 959) with passive mode. Greeting:
+`220 MacDbgAgent <version> ready` — this is how `macdbg` recognizes the agent.
+
+### Paths
+
+- `/` lists the mounted volumes as folders.
+- `/Volume/Folder/File` corresponds to the HFS path `Volume:Folder:File`.
+- Names are Mac Roman bytes (the host encodes/decodes), max. 31 characters,
+  no `:`; total HFS path max. 255 bytes.
+
+### Standard commands
+
+`USER PASS QUIT NOOP SYST FEAT PWD CWD CDUP TYPE MODE STRU OPTS ALLO PASV
+EPSV REST LIST NLST MLSD RETR STOR APPE SIZE MDTM DELE MKD RMD RNFR RNTO
+ABOR STAT HELP SITE`. No active mode (`PORT` → 502).
+
+- `LIST`: Unix format; for files, **type and creator** appear in the
+  owner/group columns (`-rw-r--r-- 1 APPL MDbA 12345 Nov 27  2026 Name`).
+- `MLSD`: `type=file;size=<data>;x.rsrc=<rsrc>;x.type=TYPE;x.creator=CREA;modify=YYYYMMDDHHMMSS; Name`.
+- Passive ports come from `pasv_low`…`pasv_high` (rotating).
+- New files in DATA mode: `TEXT/ttxt` for text extensions, otherwise `????/????`.
+- `STOR` onto an existing file in DATA mode replaces only the data fork
+  (resource fork and Finder info are kept).
+
+### SITE commands
+
+| Command | Reply |
+|---|---|
+| `SITE FORK DATA\|RSRC\|MACB` | Fork used for RETR/STOR/SIZE in this session. `MACB`: RETR returns MacBinary II, STOR decodes MacBinary I/II/III (CRC checked) into both forks + type/creator/flags/dates |
+| `SITE GETINFO path` | `kind= type= creator= flags= data= rsrc= locked= created= modified=` |
+| `SITE SETTYPE path TYPE CREA` | `200 OK` |
+| `SITE PS` | per process: `psn type creator size_kb free_kb active_s launched_s front(*) name` |
+| `SITE LAUNCH path` | `200 PSN hi.lo` (`LaunchApplication`, does not block) |
+| `SITE QUITAPP psn\|name` | Apple Event `aevt/quit` |
+| `SITE FRONT psn\|name` | `SetFrontProcess` |
+| `SITE SHOT [path]` | `200 WxHxD /path` — main screen as an MDSH file (default: `MacDbgShot` in the Preferences folder) |
+| `SITE MOUSE x y` | Move the pointer (Cursor Device Manager, otherwise low memory) |
+| `SITE CLICK x y [ticks] [n]` | n clicks, button held `ticks`/60 s each; waits ≤ 4 ticks until the system has picked up the pointer position; release happens in the Time Manager task |
+| `SITE BUTTON DOWN\|UP` | Hold/release the mouse button (dragging: `MOUSE` in between) |
+| `SITE KEY code [char] [mods]` | keyDown+keyUp event (mods: cmd 256, shift 512, option 2048, control 4096); `char` 0 = from the keyboard layout (`KeyTranslate`) |
+| `SITE KEYDOWN code [char] [mods]` / `KEYUP …` | Hold/release a key; modifiers (codes 54–63) only change the `KeyMap`, other keys additionally post an event |
+| `SITE TYPE text` | Type text (US key codes, 1 character every 2 ticks) |
+| `SITE INFO` | `system= machine= cpu= clock_mhz= ram_mb= opentransport= screen= volume=…` |
+| `SITE FLUSH` | flush all volumes |
+| `SITE QUIET s` | the agent wakes up only every 2 s for `s` seconds |
+| `SITE RESTART YES` / `SHUTDOWN YES` | flushes volumes, then restarts/shuts down |
+| `SITE UPDATE path` | replaces the agent with the app at `path` and starts it (old copy: `MacDbgAgent.old`) |
+| `SITE PROJECT` | current project: `name= dir= app= launchappl_port=… <status>` |
+| `SITE PROJECT dir<TAB>app<TAB>name` | Select a project (stored in `MacDbgAgent Prefs`); `dir` = agent path, `-` = agent folder |
+| `SITE PREF key value` | change and save a setting: `pasv_low pasv_high password idle_sleep launchappl_port launchappl_takeover autostart autostart_delay autostart_path` |
+| `SITE AUTOSTART [ON [path]\|OFF\|NOW]` | `autostart=on\|off delay=s path=…` — start the app at boot (default: project app), `NOW` starts it immediately |
+| `SITE TIME [SET YYYY-MM-DD HH:MM:SS]` | `YYYY-MM-DD HH:MM:SS secs=N` — read/set the clock (local time, 1904–2040, `SetDateTime`; bypasses the control panel's year limit) |
+| `SITE DBG …` | Debug area, see below |
+| `SITE REC START\|STOP\|DUMP [from]` | Record input, see below |
+| `SITE VERSION` | `MacDbgAgent <version> build <id> PPC OpenTransport` (`id` = hash of the agent sources) |
+| `SITE LOG` / `BEEP` / `EXIT` / `HELP` | |
+
+Multi-line replies: `200-TITLE`, lines with a leading space, `200 End`.
+
+### Agent files (since 0.3)
+
+`MacDbgAgent Prefs`, `MacDbgProfile` and `MacDbgShot` live in the system's
+Preferences folder, no longer next to the agent: the agent sits in
+Startup Items (Startobjekte), and the Finder opens every document there at
+boot (SimpleText then kept the prefs open, and changes were lost). The
+agent moves old prefs at startup and deletes the remaining files.
+Prefs are flushed after every write (they survive a hard power-off).
+
+Only one agent runs at a time: a second one (e.g. a leftover
+`MacDbgAgent.old` in Startup Items) waits 6 s and quits if the older
+process is still running by then. On an update, the old agent quits itself
+beforehand. `MacDbgAgent.old` is deleted 10 s after startup.
+
+### Debug area (`SITE DBG`, since 0.3)
+
+On its first start after boot, the agent allocates a memory block in the
+system heap and announces it as Gestalt `'MDbg'` (layout:
+`client/mdbshared.h`). Apps with the client library (`client/macdbg.c`)
+write into it, the agent reads — without any network code in the app. The
+block survives app crashes and agent updates.
+
+| Command | Reply |
+|---|---|
+| `DBG STATE` | `app= psn= state=none\|running\|exited\|crashed attached= log= checkpoints= mem= vars= prof= cmd=a/b ticks= started= ended=` |
+| `DBG LOG from` | `200-LOG from= lost=`, log lines from byte offset `from`, ending with `200 next=<offset>` |
+| `DBG CP from` | Checkpoints `seq tick name` from number `from`, ending with `200 next=` |
+| `DBG MEM from` | Memory samples `tick app\|agent partition free maxblock` (1 per second, at most 400 per request), ending with `200 next=` |
+| `DBG VARS` / `GET name` / `SET name value` | registered variables (`MDB_VAR`) |
+| `DBG CMD text` | `200 SEQ N` — command to the app's `MDB_SetCommandHandler` |
+| `DBG RESULT N` | `200 PENDING` or `200-RESULT N <code>`, reply text, `200 End` |
+| `DBG PROF ON\|OFF\|DUMP` | Profiler; `DUMP` writes `MacDbgProfile` and reports the path |
+| `DBG CLEAR` | Clear log/checkpoints/memory |
+
+Crash detection: `state=running`, but the process no longer exists →
+`crashed`. Clean exit via `MDB_Shutdown` (also via `atexit`).
+
+`MacDbgProfile` (text): header line
+`# MacDbgProfile app= anchor=<&MDB_Init> dropped= ticks= tb0= us0= tb1= us1=`,
+then `F fn calls incl self` and `E caller callee calls incl`. 64-bit values
+as `hi:lo` hex (`tb`: PowerPC timebase, `us`: microseconds for calibration);
+`fn` are runtime addresses of transition vectors, the host maps them back
+to the XCOFF symbols using `anchor`.
+
+### Input recorder (`SITE REC`, since 0.3)
+
+A Time Manager task samples the mouse (`0x830`), button (`MBState`) and
+`KeyMap` at 100 Hz and additionally reads keyDown events from the event
+queue (key presses shorter than one sample). `REC DUMP from` returns
+`tick type code h v` (type 1 move, 2 down, 3 up, 4 keydown, 5 keyup); the
+host turns this into a script (`click`, `key`, `keydown`/`keyup` …). The
+recording sees only real input, not the synthetic input from the SITE
+commands.
+
+### MDSH image format (SITE SHOT)
+
+Big endian: `'MDSH'`, u16 version (1), u16 width, u16 height, u16 bits/pixel,
+u32 bytes/row, u16 color count n, n × (u16 R, G, B), then the rows as in the
+framebuffer (16 bpp: xRRRRRGGGGGBBBBB, 32 bpp: xRGB). `macdbg/image.py`
+converts to PNG.
+
+## Retro68 LaunchAPPL (TCP 1984)
+
+See `Retro68/LaunchAPPL/Common/ServerProtocol.h` and
+`Client/StreamBasedLauncher.cc`; reimplemented in `macdbg/launchappl.py`:
+
+```
+Client: u8 cmd (1 launch, 2 upgradeLauncher) | type[4] | creator[4]
+        | u32 dataLen | u32 rsrcLen | data | rsrc          (Big Endian)
+Server: u32 result | if 0: u32 outLen | contents of the file "out"
+```
+
+### Listener in MacDbgAgent (since 0.2)
+
+The agent speaks the same protocol on `launchappl_port` (prefs, default
+1984, `0` = off). Differences from LaunchAPPLServer:
+
+- The app is written into the folder of the selected project (`SITE PROJECT`)
+  under its app name (without a project: agent folder, `Retro68App`);
+  `out` is placed next to it.
+- Everything is non-blocking: if the client disconnects early, the app keeps
+  running and the port immediately accepts the next connection. While an app
+  is running, further connections are rejected.
+- `upgradeLauncher` (command 2) with creator `MDbA` replaces the agent itself
+  (like `SITE UPDATE`); other creators are rejected.
+- If the port is in use (LaunchAPPLServer is running), the agent retries
+  every 10 s.
+
+### LaunchAPPLServer
+
+The server writes its reply blocking (`OpenTptStream::write`).
+If the client disconnects before the app ends, LaunchAPPLServer hangs until
+the TCP timeout (observed in the ports: port closed for 8–12 min). `macdbg`
+therefore keeps the connection open until the end and runs launches as a
+background job.
