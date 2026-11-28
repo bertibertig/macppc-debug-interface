@@ -798,3 +798,4 @@ def op_agent_deploy(target=None, method="launchappl", binary=None, remote="/MacD
 from . import ops_projects  # noqa: E402,F401  (registers project and framework ops)
 from . import ops_debug  # noqa: E402,F401  (debug channel, profiler, input replay)
 from . import ops_test  # noqa: E402,F401  (scenarios, screen compare, state, matrix, video, power)
+from . import ops_autotest  # noqa: E402,F401  (the ports' in-app autotest scripts)

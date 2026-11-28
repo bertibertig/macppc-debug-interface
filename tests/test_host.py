@@ -182,3 +182,27 @@ class McpTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AutotestHelpersTest(unittest.TestCase):
+    def test_build_options_replaces_and_appends(self):
+        from macdbg import ops_autotest
+        text = ops_autotest.build_options("# base\r\nskip_intros=0\r\nvolume=5\r\n\r\n",
+                                          [("autotest", "smoke.txt"), ("skip_intros", "1")])
+        self.assertEqual(text, "# base\nskip_intros=1\nvolume=5\nautotest=smoke.txt\n")
+        self.assertEqual(ops_autotest.parse_overrides(["a=b=c"]), [("a", "b=c")])
+        with self.assertRaises(Exception):
+            ops_autotest.parse_overrides(["novalue"])
+        self.assertFalse(ops_autotest.hfs_ok("x" * 32))
+
+    def test_bmp_bottom_up_24_bit(self):
+        import struct
+        from macdbg import image
+        rows = [bytes([0, 0, 255] * 3) + b"\0\0\0", bytes([255, 0, 0] * 3) + b"\0\0\0"]
+        pixels = b"".join(rows)
+        blob = (b"BM" + struct.pack("<IHHI", 54 + len(pixels), 0, 0, 54)
+                + struct.pack("<IiiHHIIiiII", 40, 3, 2, 1, 24, 0, len(pixels), 0, 0, 0, 0) + pixels)
+        width, height, out = image.decode_bmp(blob)
+        self.assertEqual((width, height), (3, 2))
+        self.assertEqual(out[0], bytes([0, 0, 255] * 3))   # top row: blue
+        self.assertEqual(out[1], bytes([255, 0, 0] * 3))   # bottom row: red

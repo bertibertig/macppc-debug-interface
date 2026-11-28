@@ -119,6 +119,10 @@ _FIELD_PARAMS = dict(
     logs=Param(list, None, config.PROJECT_FIELDS["logs"]),
     clean=Param(list, None, config.PROJECT_FIELDS["clean"]),
     launch=Param(str, None, config.PROJECT_FIELDS["launch"], ["agent", "launchappl"]),
+    autotest_log=Param(str, None, config.PROJECT_FIELDS["autotest_log"]),
+    options=Param(str, None, config.PROJECT_FIELDS["options"]),
+    outputs=Param(list, None, config.PROJECT_FIELDS["outputs"]),
+    sync=Param(list, None, config.PROJECT_FIELDS["sync"]),
     notes=Param(str, None, config.PROJECT_FIELDS["notes"]),
     title=Param(str, None, "display name"),
 )
@@ -289,6 +293,25 @@ def _collect_logs(t, p, run_id, progress=None) -> dict:
     return out
 
 
+def quit_app(a, psn: str, grace: float = 5.0) -> str:
+    """Ask a process to quit: through the debug channel first when the client
+    library is attached to it (a quit Apple event can wedge apps that do not
+    handle it), then with the quit Apple event."""
+    try:
+        st = dict(x.split("=", 1) for x in a.site("DBG STATE").split() if "=" in x)
+        if st.get("psn") == psn and st.get("state") == "running":
+            a.site("DBG CMD quit")
+            end = time.time() + grace
+            while time.time() < end:
+                time.sleep(0.5)
+                if psn not in [line.split()[0] for line in a.site("PS").splitlines() if line.strip()]:
+                    return "debug channel"
+    except ftplib.Error:
+        pass
+    a.site(f"QUITAPP {psn}")
+    return "apple event"
+
+
 def launch_project(t, p, binary, method="agent", keep_logs=False, launch=True):
     """Select the project on the agent, quit a running copy, clean logs,
     upload the build and launch it. Returns (SITE PROJECT reply, psn)."""
@@ -298,13 +321,7 @@ def launch_project(t, p, binary, method="agent", keep_logs=False, launch=True):
         selected = a.site(_site_project(p))
         running = _app_psns(a, p["app"])
         for old in running:
-            a.site(f"QUITAPP {old}")
-            try:  # apps with the client lib also quit through the debug channel
-                st = dict(x.split("=", 1) for x in a.site("DBG STATE").split() if "=" in x)
-                if st.get("psn") == old and st.get("state") == "running":
-                    a.site("DBG CMD quit")
-            except ftplib.error_perm:
-                pass
+            quit_app(a, old)
         for _ in range(20 if running else 0):
             time.sleep(1)
             if not _app_psns(a, p["app"]):

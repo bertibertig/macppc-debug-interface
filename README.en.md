@@ -160,6 +160,7 @@ macdbg screen_compare --reference ref/menu.png --region 0 0 640 480
 macdbg state_save --name level3; macdbg state_restore --name level3   # save games (project field state)
 macdbg project_test                  # all scenarios in <repo>/macdbg-scenarios/*.json
 macdbg project_matrix                # the same on several Macs in parallel (project field matrix)
+macdbg project_autotest --script tests/autotest/smoke.txt   # the ports' in-app autotest (see below)
 macdbg video_start / video_stop      # recording via ffmpeg (target field video, e.g. a capture card)
 macdbg power --action cycle --confirm YES   # smart plug (shelly/tasmota) or command
 ```
@@ -183,6 +184,21 @@ run, `--update-refs` renews them). If the Mac freezes (the agent stops
 answering), this is detected and, with `auto_power_cycle` (project) or
 `power.auto` (target), the power is switched off and on; the run waits
 until the agent is back.
+
+**The ports' in-app autotest (since 0.3.2):** the ports (JA2, Mana, S4,
+Thief, RA2 PPC) carry their own script runner (`options.cfg`:
+`autotest=<file>`, result `result=pass|fail` in `*AUTOTEST.log`,
+`<name>.bmp` per `shot`). `macdbg project_autotest --script X` uploads the
+script and `options.cfg` (with `--overrides KEY=VALUE`) into `mac_dir`,
+deletes old logs and screenshots, uploads the build, launches it through
+the agent, waits for the end (if the app writes `result=` and stays open,
+it is quit after 30 s), fetches logs, the autotest log and screenshots (as
+PNG) and restores the normal `options.cfg`. `ok` only for `result=pass`;
+the result goes into the run record. Project fields for it:
+`autotest_log`, `options`, `outputs` (profiles, traces), `sync` (port data
+files uploaded when their size differs). The ports call it through
+`tools/machw.py autotest`, replacing the old way over the
+classic-mac-hardware MCP with RumpusFTP and LaunchAPPLServer.
 
 **Autostart:** `macdbg project_autostart` makes the agent start the project
 app at boot (after `--delay` s, with crash detection); `--enabled false`
@@ -247,6 +263,14 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU with the agent (ports 12121, 21
 ```bash
 python3 -m unittest discover tests
 ```
+
+Status 0.3.2 (2026-11-28): 32 host unit tests pass. `project_autotest` checked
+in QEMU (with the test app standing in for a port): pass, fail, app stays
+open after `result=` (quit through the debug channel), upload of `sync`
+files, screenshots as PNG, `options.cfg` restored; also S4 PPC's
+`tools/machw.py autotest`. Fixed: quitting a running app now tries the
+debug channel first (a quit Apple event wedged apps without a handler).
+Not yet on real hardware.
 
 Status 0.3.1 (2026-11-28): 30 host unit tests pass. `SITE TIME`/`clock`
 checked in QEMU (up to 2040-02-06 06:28:15, file dates correct afterwards).

@@ -3,7 +3,10 @@
    - with the agent: logs every key and click, checkpoints, variables
      `counter` and `label`, commands "add N", "fib N", "hang" (busy loop), "crash" (exit without
      clean shutdown), "quit"; profiling via -finstrument-functions
-   - quits after `seconds` (default 4, command "stay" keeps it running) */
+   - quits after `seconds` (default 4, command "stay" keeps it running)
+   - autotest stand-in (macdbg project_autotest): options.cfg `autotest=<file>`
+     -> MDBTAUTOTEST.log with result=pass (result=fail if the script says
+     "fail") and shot1.bmp; "linger" in the script keeps the app running */
 #include <Events.h>
 #include <Files.h>
 #include <Processes.h>
@@ -63,6 +66,34 @@ static int OnCommand(const char *cmd, char *reply, int size)
     return -1;
 }
 
+static void Autotest(void)
+{
+    char l[256], script[64] = "", text[512] = "";
+    FILE *f = fopen("options.cfg", "r");
+    if (!f) return;
+    while (fgets(l, sizeof l, f))
+        if (!strncmp(l, "autotest=", 9)) {
+            strncpy(script, l + 9, sizeof script - 1);
+            script[strcspn(script, "\r\n")] = 0;
+        }
+    fclose(f);
+    if (!script[0]) return;
+    f = fopen(script, "r");
+    if (f) { fread(text, 1, sizeof text - 1, f); fclose(f); }
+    if (strstr(text, "linger")) stay = 1;
+    /* 4x2 bottom-up 24-bit BMP: lower row red, upper row blue */
+    static const unsigned char bmp[54 + 24] = {
+        'B', 'M', 78, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0,
+        1, 0, 24, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 255,
+        255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0};
+    f = fopen("shot1.bmp", "wb");
+    if (f) { fwrite(bmp, 1, sizeof bmp, f); fclose(f); }
+    snprintf(l, sizeof l, "script %s\rresult=%s shots=1\r", script,
+             strstr(text, "fail") ? "fail" : "pass");
+    Write("MDBTAUTOTEST.log", "w", l);
+}
+
 int main(void)
 {
     char line[256];
@@ -95,6 +126,7 @@ int main(void)
     MDB_VAR(seconds, MDB_T_I32);
     MDB_SetCommandHandler(OnCommand);
     MDB_Checkpoint("started");
+    Autotest();
 
     unsigned long start = TickCount();
     EventRecord ev;

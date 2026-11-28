@@ -79,6 +79,48 @@ def mdsh_to_png(blob: bytes, path: str) -> tuple[int, int]:
     return width, height
 
 
+def decode_bmp(blob: bytes) -> tuple[int, int, list[bytes]]:
+    """Uncompressed Windows BMP (8-bit indexed, 24 or 32 bit, top-down or
+    bottom-up) -> (width, height, RGB rows): what the ports' in-app autotest
+    writes for `shot`."""
+    if blob[:2] != b"BM":
+        raise ValueError("not a BMP")
+    offset, header = struct.unpack("<II", blob[10:18])
+    width, height, _, bits, compression = struct.unpack("<iiHHI", blob[18:34])
+    if compression not in (0, 3) or bits not in (8, 24, 32):
+        raise ValueError(f"unsupported BMP ({bits} bit, compression {compression})")
+    table = []
+    if bits == 8:
+        count = struct.unpack("<I", blob[46:50])[0] or 256
+        pos = 14 + header
+        table = [bytes((blob[pos + 4 * i + 2], blob[pos + 4 * i + 1], blob[pos + 4 * i]))
+                 for i in range(count)]
+    top_down, height = height < 0, abs(height)
+    stride = (width * bits // 8 + 3) & ~3
+    rows = []
+    for y in range(height):
+        src = blob[offset + y * stride:offset + y * stride + width * bits // 8]
+        if bits == 8:
+            out = b"".join(table[i] if i < len(table) else b"\0\0\0" for i in src)
+        else:
+            step = bits // 8
+            out = bytearray(width * 3)
+            out[0::3] = src[2::step]
+            out[1::3] = src[1::step]
+            out[2::3] = src[0::step]
+        rows.append(bytes(out))
+    if not top_down:
+        rows.reverse()
+    return width, height, rows
+
+
+def bmp_to_png(source: str, path: str) -> tuple[int, int]:
+    with open(source, "rb") as handle:
+        width, height, rows = decode_bmp(handle.read())
+    write_png(path, width, height, rows)
+    return width, height
+
+
 def read_png(path: str) -> tuple[int, int, list[bytes]]:
     """8-bit RGB/RGBA/gray PNG -> (width, height, RGB rows). Enough for the
     reference images macdbg writes (and most others)."""

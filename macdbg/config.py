@@ -189,6 +189,13 @@ PROJECT_FIELDS = {
     "logs": "log files in mac_dir to collect after a run",
     "clean": "files in mac_dir deleted before a run (default: logs)",
     "launch": "agent (upload + launch, default) or launchappl (agent's LaunchAPPL port)",
+    "autotest_log": "log in mac_dir where the app's autotest writes result= "
+                    "(default: the *AUTOTEST.log in logs)",
+    "options": "options.cfg the autotest starts from, relative to repo "
+               "(default: <build folder>/<app> Bundle/options.cfg, then retro68/options.cfg)",
+    "outputs": "further files in mac_dir fetched after an autotest (profiles, traces)",
+    "sync": "port data files (relative to the build folder) uploaded before an autotest "
+            "when their size differs",
     "notes": "free text",
 }
 
@@ -221,6 +228,8 @@ def _project_entry(raw: dict, key: str) -> dict:
     entry.setdefault("name", key)
     entry.setdefault("logs", [])
     entry.setdefault("launch", "agent")
+    entry.setdefault("outputs", [])
+    entry.setdefault("sync", [])
     if entry.get("repo"):
         entry["repo"] = os.path.abspath(os.path.expanduser(entry["repo"]))
     if "clean" not in entry:
