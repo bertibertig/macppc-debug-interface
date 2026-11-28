@@ -1,8 +1,29 @@
 # macppc-debug-interface
 
-Testen, debuggen, fernsteuern, committen und Dateien übertragen für Ports auf
-PowerPC-Macs: **Mac OS 8.6 – 9.2.2** und **Mac OS X bis 10.4.11** — per CLI
-oder als **MCP-Server** für Claude Code.
+Testen, debuggen, fernsteuern, committen und Dateien übertragen für Spiele-
+und Programm-Ports auf PowerPC-Macs mit **Classic Mac OS (8.6 – 9.2.2)** —
+von einem Linux-Rechner aus, per CLI, TUI oder als **MCP-Server** für
+Claude Code. Unterstützung für **Mac OS X bis 10.4** ist ein Ziel (siehe
+„Unterstützte Systeme“).
+
+## Unterstützte Systeme
+
+| System | Stand | Weg |
+|---|---|---|
+| Mac OS 9.2.2 (PowerPC) | **unterstützt** — in QEMU vollständig getestet, auf einem PowerBook G3 (Lombard) Dateien, Prozesse, Screenshots, Uhr, Agent-Update und Autostart nach Neustart geprüft | MacDbgAgent |
+| Mac OS 8.6 – 9.2.1 (PowerPC) | sollte laufen (gleiche APIs, Open Transport nötig), **nicht getestet** | MacDbgAgent |
+| Mac OS X 10.0 – 10.4 (PowerPC) | **noch nicht unterstützt — Ziel.** Ein ssh-Backend (Shell, Prozesse, Dateien, Screenshots, Crash-Logs) ist angelegt, aber nie gegen ein echtes OS X getestet. Agent-Funktionen (Debug-Bibliothek, Eingaben, Aufnahme, Profiler) gibt es dort nicht. | ssh (geplant: Carbon-Build des Agents) |
+| Classic-Umgebung unter OS X ≤ 10.4 | nicht getestet | MacDbgAgent |
+| 68k-Macs | nicht unterstützt (der Agent ist PowerPC-only) | — |
+
+Host: Linux mit Python ≥ 3.10 (keine weiteren Abhängigkeiten). Zum Bauen
+des Agents und der eigenen Ports wird [Retro68](https://github.com/autc04/Retro68)
+gebraucht; wer nur die fertige `.bin` aus dem Release nutzt, braucht es nicht.
+
+**Ziele für OS X:** ssh-Backend gegen 10.4 Tiger (und 10.2/10.3 mit
+Legacy-Algorithmen) testen, Builds per ssh übertragen und starten, Logs und
+Crash-Reports einsammeln; danach ein Carbon-Build von MacDbgAgent, damit
+Debug-Bibliothek, Eingaben und Screenshots auch nativ unter OS X gehen.
 
 | Teil | Was |
 |---|---|
@@ -17,13 +38,19 @@ oder als **MCP-Server** für Claude Code.
 
 ![MacDbgAgent unter Mac OS 9.2.2 (QEMU), per `macdbg screenshot` aufgenommen](docs/screenshots/agent-qemu-os922.png)
 
-## Schnellstart
+## Installation
 
 Host (Linux):
 
 ```bash
-tools/macdbg-setup
+git clone https://github.com/bertibertig/macppc-debug-interface
+cd macppc-debug-interface
+pip install -e .          # stellt den Befehl `macdbg` bereit (optional)
+tools/macdbg-setup        # Prüfung, Agent-Build, dann die TUI
 ```
+
+Ohne Installation geht alles auch als `python3 -m macdbg …` im Repo-Ordner.
+**TUI öffnen:** `macdbg tui` (bzw. `python3 -m macdbg tui`).
 
 Prüft Python, Retro68, ssh, baut den Agent bei Bedarf und öffnet die TUI:
 Ziel anlegen (`n`) oder die bestehende `classic-mac-hardware`-Konfiguration
@@ -43,15 +70,25 @@ noch für den allerersten Transport gebraucht (oder gar nicht, per Diskette/CD).
    - per RumpusFTP/anderem FTP: `macdbg agent_deploy --method ftp`, dann auf
      dem Mac mit StuffIt Expander dekodieren,
    - Diskette/CD/Fetch: die `.bin` übertragen und mit StuffIt Expander öffnen.
-2. `MacDbgAgent` starten (am besten einen Alias in „Startobjekte“ legen).
+2. `MacDbgAgent` starten und in den Ordner „Startobjekte“ im Systemordner
+   legen (englisch „Startup Items“), damit er mit dem Mac startet.
+   Updates ersetzen ihn dort an Ort und Stelle.
    Beim ersten Start legt er `MacDbgAgent Prefs` an (Port 2121, Passiv-Ports
    2122–2129, optional Passwort).
 3. Danach hält `macdbg` den Agent selbst aktuell (siehe „Projekte und Updates“).
 4. Für den LaunchAPPL-Listener LaunchAPPLServer beenden bzw. aus den
    Startobjekten nehmen (beide wollen Port 1984).
 
-OS X 10.x: „Entfernte Anmeldung“ (sshd) einschalten, `ssh`-Eintrag im Ziel
-anlegen (`"legacy": true` für die alten Algorithmen von 10.2–10.4).
+**Startet der Agent nach dem Hochfahren nicht von selbst?** Typischer
+Grund: Der Finder will beim Start Server-Volumes (AFP) aktivieren und
+wartet auf ein Passwort bzw. den Schlüsselbund. Diese Volumes liegen als
+Aliase (Typ `srvr`) in `Systemordner/Server`; aus dem Systemordner
+herausschieben, dann bootet der Mac ohne Rückfrage. Ein Doppelklick auf den
+Alias aktiviert das Volume weiterhin von Hand.
+
+OS X 10.x (noch nicht getestet, siehe oben): „Entfernte Anmeldung“ (sshd)
+einschalten, `ssh`-Eintrag im Ziel anlegen (`"legacy": true` für die alten
+Algorithmen von 10.2–10.4).
 
 ## Ziele
 
@@ -178,16 +215,20 @@ macdbg commit --message "Fix palette fade" --add-all                  # mit Test
 macdbg ftpd_serve --root ./share --port 2100                          # eigener Host-FTP-Server
 ```
 
-`macdbg --help` listet alle Befehle (`python3 -m macdbg`, ohne Installation:
-`PYTHONPATH=/pfad/zum/repo`). Installation: `pip install -e .`.
+`macdbg --help` listet alle Befehle, `macdbg <befehl> --help` ihre
+Parameter (ohne Installation: `python3 -m macdbg` im Repo oder
+`PYTHONPATH=/pfad/zum/repo`).
 
 ## MCP (Claude Code)
 
 ```bash
-claude mcp add --scope user macdbg --env PYTHONPATH=/home/brk/Coding/macppc-debug-interface -- python3 -m macdbg mcp
+claude mcp add --scope user macdbg --env PYTHONPATH=/pfad/zum/macppc-debug-interface -- python3 -m macdbg mcp
 ```
 
-Jeder CLI-Befehl ist ein Tool (gleiche Parameter). Lange Läufe
+Im Repo-Ordner selbst reicht die mitgelieferte `.mcp.json`. Jeder
+CLI-Befehl ist ein Tool (gleiche Parameter). Nach einem Update von macdbg
+den MCP-Server neu starten (oder `framework_update` benutzen), sonst läuft
+er mit dem alten Code weiter. Lange Läufe
 (`launchappl_run`, `wait_exit`, `shell --background`) liefern eine Job-ID →
 `job_wait`. `screenshot` gibt das PNG auch direkt als Bild zurück.
 
@@ -204,6 +245,16 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU mit Agent (Ports 12121, 2122-21
 ```bash
 python3 -m unittest discover tests
 ```
+
+Stand 0.3.1 (2026-11-28): 30 Host-Unit-Tests grün. `SITE TIME`/`clock` in
+QEMU geprüft (bis 2040-02-06 06:28:15, Dateidaten danach korrekt). **Erste
+echte Hardware:** PowerBook G3 Lombard, Mac OS 9.2.2 (deutsch): Agent-Update
+0.3.0 → 0.3.1, Verzeichnisse, MacBinary-Up-/Download beider Forks,
+Umbenennen/Verschieben, Löschen, GETINFO, PS, INFO, SHOT, Uhr auf 2026
+gestellt (bleibt über Neustart), Neustart per `SITE RESTART` mit Agent in
+„Startobjekte“ (nach ~80 s wieder erreichbar). Auf echter Hardware noch
+nicht geprüft: `project_run`, Debug-Bibliothek, Aufnahme/Abspielen,
+Profiler, Szenarien.
 
 Stand 0.3 (2026-11-27): 29 Host-Unit-Tests grün. In QEMU geprüft:
 Client-Bibliothek (Log, Checkpoints, Variablen, Befehle, Speicher),

@@ -151,7 +151,7 @@ Designentscheidungen:
   "targets": {
     "pbg3": {
       "name": "PowerBook G3 Lombard", "os": "9.2.2", "cpu": "G3 333",
-      "host": "192.168.0.68",
+      "host": "192.168.1.42",
       "agent": {"port": 2121, "password": "${MACDBG_AGENT_PASSWORD}"},
       "launchappl": {"port": 1984},
       "ftp": {"port": 21, "user": "mac", "password": "${CLASSIC_MAC_FTP_PASSWORD}"}
@@ -160,8 +160,8 @@ Designentscheidungen:
                 "ftp": {"user": "MacSiedler"}},
     "qemu-922": {"os": "9.2.2", "host": "127.0.0.1",
                  "agent": {"port": 12121}},
-    "imac-tiger": {"os": "10.4.11", "host": "192.168.0.70",
-                   "ssh": {"user": "brk", "legacy": true}}
+    "imac-tiger": {"os": "10.4.11", "host": "192.168.1.60",
+                   "ssh": {"user": "mac", "legacy": true}}
   }
 }
 ```
