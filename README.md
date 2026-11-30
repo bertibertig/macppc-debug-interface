@@ -119,7 +119,7 @@ LaunchAPPL -e tcp --tcp-address <Mac> S4PPC.bin   # unveränderter Retro68-Clien
 Ohne `--project` gilt das Projekt, dessen Repo das Arbeitsverzeichnis
 enthält, sonst die letzte Auswahl. Kein Kopieren von LaunchAPPLServer in
 Spielordner mehr. In der TUI: `l` Liste, `g` wählen, `a` anlegen/ändern,
-`r` starten, `u` Framework-Update.
+`r` starten, `b` Playtest-Kopie, `u` Framework-Update.
 
 Updates: Die Build-ID des Agents ist ein Hash seiner Quellen. Weicht der
 Agent auf einem Mac ab, ersetzen `project_select`/`project_run` ihn
@@ -201,6 +201,26 @@ hochgeladen werden). Die Ports rufen es über `tools/machw.py autotest` auf
 und ersetzen damit den alten Weg über das classic-mac-hardware-MCP mit
 RumpusFTP und LaunchAPPLServer.
 
+**Playtest-Kopie (ab 0.3.3):** `macdbg project_playtest` baut den Port
+(Projektfeld `build_cmd`, sonst `cmake --build` des Build-Ordners) und
+kopiert App und Spieledaten in einen eigenen Ordner pro Port auf dem Mac —
+getrennt von `mac_dir`, in dem Autotests und `project_run` Logs und
+`options.cfg` umschreiben. Ordner: Feld `playtest_dir`, sonst
+`/<Volume von mac_dir>/Playtest/<Projektname>`. Spieledaten: Feld `data`
+(relativ zum Build-Ordner), sonst `<app> Bundle` neben dem Build. Dateien
+mit gleicher Größe werden übersprungen (abgebrochene Kopien laufen weiter),
+Namen über 31 Zeichen bekommen den HFS-Kurznamen der Ports, Dateien in
+`playtest_keep` (Einstellungen, Spielstände) werden nie überschrieben,
+sobald sie auf dem Mac liegen. `Playtest-Build.txt` im Ordner nennt Commit
+und Datum. Optionen: `--build false` (nur kopieren), `--data false` (nur
+die App), `--launch true` (danach starten), `--dry-run true`. Läuft als
+Hintergrund-Job; in der TUI Taste `b`.
+
+```bash
+macdbg project_playtest --project s4 --launch true
+macdbg project_edit --name s4 --playtest-keep Config/GameSettings.cfg
+```
+
 **Autostart:** `macdbg project_autostart` lässt den Agent die Projekt-App
 beim Hochfahren starten (nach `--delay` s, mit Absturzerkennung);
 `--enabled false` schaltet es ab, `--now` startet sofort zum Ausprobieren.
@@ -264,6 +284,13 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU mit Agent (Ports 12121, 2122-21
 ```bash
 python3 -m unittest discover tests
 ```
+
+Stand 0.3.3 (2026-11-30): 38 Host-Unit-Tests grün. `project_playtest` in QEMU
+geprüft (Test-App als Stand-in für einen Port): CMake-Build, Datenordner mit
+Unterordner und HFS-Kurznamen, App als MacBinary, `Playtest-Build.txt`,
+Start aus dem Playtest-Ordner (Log dort geschrieben), zweiter Lauf
+überspringt unveränderte Daten; TUI-Taste `b`. Noch nicht auf echter
+Hardware.
 
 Stand 0.3.2 (2026-11-28): 32 Host-Unit-Tests grün. `project_autotest` in QEMU
 geprüft (mit der Test-App als Stand-in für einen Port): pass, fail, App

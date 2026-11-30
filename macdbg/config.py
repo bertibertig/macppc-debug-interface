@@ -196,6 +196,13 @@ PROJECT_FIELDS = {
     "outputs": "further files in mac_dir fetched after an autotest (profiles, traces)",
     "sync": "port data files (relative to the build folder) uploaded before an autotest "
             "when their size differs",
+    "build_cmd": "shell command (run in repo) that compiles the port for project_playtest "
+                 "(default: cmake --build <build folder>)",
+    "data": "folder with the game data, relative to the build folder "
+            "(default: '<app> Bundle' next to the build)",
+    "playtest_dir": "folder on the Mac for the playtest copy "
+                    "(default: /<volume of mac_dir>/Playtest/<name>)",
+    "playtest_keep": "files in the playtest folder never overwritten once there (settings, saves)",
     "notes": "free text",
 }
 
@@ -230,6 +237,7 @@ def _project_entry(raw: dict, key: str) -> dict:
     entry.setdefault("launch", "agent")
     entry.setdefault("outputs", [])
     entry.setdefault("sync", [])
+    entry.setdefault("playtest_keep", [])
     if entry.get("repo"):
         entry["repo"] = os.path.abspath(os.path.expanduser(entry["repo"]))
     if "clean" not in entry:

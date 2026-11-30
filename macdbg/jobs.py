@@ -22,10 +22,12 @@ class Job:
         self.result = None
         self.error: str | None = None
         self.log: list[str] = []
+        self.said = 0  # lines ever logged (the log keeps the last 200)
         self.thread = threading.Thread(target=self._run, args=(func, args, kwargs), daemon=True)
 
     def say(self, message: str):
         self.log.append(f"{time.strftime('%H:%M:%S')} {message}")
+        self.said += 1
         del self.log[:-200]
 
     def _run(self, func, args, kwargs):

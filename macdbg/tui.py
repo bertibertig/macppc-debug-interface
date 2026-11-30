@@ -26,6 +26,7 @@ ACTIONS = [
     ("g", "Select project", "pselect"),
     ("a", "Add/edit project", "pedit"),
     ("r", "Run project", "prun"),
+    ("b", "Playtest copy", "playtest"),
     ("u", "Update framework", "fupdate"),
     ("n", "New target", "new"),
     ("e", "Edit target", "edit"),
@@ -402,6 +403,52 @@ class TUI:
         except Exception as error:
             self.say(str(error), 2)
 
+    def do_playtest(self):
+        from . import ops_playtest
+        project = self.prompt("playtest copy of project (build, copy app + game data)",
+                              self.current_project())
+        if not project:
+            return
+        try:
+            p = config.project(project)
+            folder = ops_playtest.playtest_dir(p)
+        except (config.ConfigError, ops.OpError) as error:
+            self.say(str(error), 2)
+            return
+        build = self.prompt("compile first? (y/n)", "y")
+        if build is None:
+            return
+        launch = self.prompt(f"start it in {folder} afterwards? (y/n)", "n")
+        if launch is None:
+            return
+
+        def playtest():
+            out = ops.OPS["project_playtest"].func(project=project, build=build[:1].lower() != "n",
+                                                   launch=launch[:1].lower() == "y")
+            job, seen = out["job"], 0
+            from . import jobs
+            handle = jobs.get(job["id"])
+            while True:
+                alive = handle.thread.is_alive()
+                new = min(handle.said - seen, len(handle.log))
+                for line in handle.log[len(handle.log) - new:]:
+                    self.say(f"  {line}")
+                seen = handle.said
+                if not alive:
+                    break
+                handle.thread.join(1)
+            result = handle.as_dict()
+            if result["state"] == "done":
+                r = result["result"]
+                data = r.get("data")
+                summary = (f"{data['uploaded']} files ({data['bytes'] // 1024} KB) copied, "
+                           f"{data['unchanged']} unchanged" if isinstance(data, dict) else str(data or "-"))
+                self.say(f"{project}: playtest copy in {r['folder']}: {summary}", 1)
+                self.say("  " + r["build_info"].replace("\n", " | "), 1)
+            else:
+                self.say(f"{project}: playtest failed: {result['error']}", 2)
+        self.run("playtest", playtest)
+
     def do_ftpd(self):
         if ftpd.BACKGROUND.status().get("running"):
             ftpd.BACKGROUND.stop()
@@ -484,6 +531,8 @@ class TUI:
                              f"{json.dumps(job['result'], default=str)[:1200]}",
                              1 if job["state"] == "done" else 2)
                 self.run("run", run_project)
+        elif action == "playtest":
+            self.do_playtest()
         elif action == "fupdate":
             if self.prompt("pull, test, rebuild and roll out the agent? type yes") == "yes":
                 self.run("update", lambda: self.say(json.dumps(ops.OPS["framework_update"].func(),

@@ -799,3 +799,4 @@ from . import ops_projects  # noqa: E402,F401  (registers project and framework 
 from . import ops_debug  # noqa: E402,F401  (debug channel, profiler, input replay)
 from . import ops_test  # noqa: E402,F401  (scenarios, screen compare, state, matrix, video, power)
 from . import ops_autotest  # noqa: E402,F401  (the ports' in-app autotest scripts)
+from . import ops_playtest  # noqa: E402,F401  (playtest copies of the ports)

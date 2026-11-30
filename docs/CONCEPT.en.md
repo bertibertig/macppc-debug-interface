@@ -214,6 +214,11 @@ A port is a **project** in the same `targets.json`:
   "agent unreachable" after a crash) → logs in
   `<repo>/.macdbg/runs/<run>/`. With `launch: launchappl` the same run goes
   through the agent's listener (including `out`).
+- `project_playtest` (since 0.3.3): build (`build_cmd` or `cmake --build`)
+  → app + game data (`data`, default `<app> Bundle`) into `playtest_dir`
+  (default `/<volume>/Playtest/<name>`), apart from `mac_dir`; same size is
+  skipped, `playtest_keep` never overwritten, HFS short names as in the
+  ports, `Playtest-Build.txt` with the commit. Background job.
 - `project_status`, `project_logs`, `project_add/edit/remove`, `projects`.
 
 ### 2.3b Self-update (since 0.2)

@@ -123,6 +123,10 @@ _FIELD_PARAMS = dict(
     options=Param(str, None, config.PROJECT_FIELDS["options"]),
     outputs=Param(list, None, config.PROJECT_FIELDS["outputs"]),
     sync=Param(list, None, config.PROJECT_FIELDS["sync"]),
+    build_cmd=Param(str, None, config.PROJECT_FIELDS["build_cmd"]),
+    data=Param(str, None, config.PROJECT_FIELDS["data"]),
+    playtest_dir=Param(str, None, config.PROJECT_FIELDS["playtest_dir"]),
+    playtest_keep=Param(list, None, config.PROJECT_FIELDS["playtest_keep"]),
     notes=Param(str, None, config.PROJECT_FIELDS["notes"]),
     title=Param(str, None, "display name"),
 )

@@ -118,7 +118,7 @@ LaunchAPPL -e tcp --tcp-address <Mac> S4PPC.bin   # the unmodified Retro68 clien
 Without `--project`, the project whose repo contains the working directory
 applies, otherwise the last selection. No more copying LaunchAPPLServer
 into game folders. In the TUI: `l` list, `g` select, `a` add/edit,
-`r` run, `u` framework update.
+`r` run, `b` playtest copy, `u` framework update.
 
 Updates: the agent's build id is a hash of its sources. If the agent on a
 Mac differs, `project_select`/`project_run` replace it automatically
@@ -200,6 +200,26 @@ files uploaded when their size differs). The ports call it through
 `tools/machw.py autotest`, replacing the old way over the
 classic-mac-hardware MCP with RumpusFTP and LaunchAPPLServer.
 
+**Playtest copy (since 0.3.3):** `macdbg project_playtest` builds the port
+(project field `build_cmd`, else `cmake --build` of the build folder) and
+copies the app and its game data into a folder of its own per port on the
+Mac — apart from `mac_dir`, where autotests and `project_run` rewrite logs
+and `options.cfg`. Folder: field `playtest_dir`, else
+`/<volume of mac_dir>/Playtest/<project name>`. Game data: field `data`
+(relative to the build folder), else `<app> Bundle` next to the build.
+Files of the same size are skipped (an interrupted copy resumes), names
+longer than 31 characters get the ports' HFS short name, files in
+`playtest_keep` (settings, saves) are never overwritten once they are on
+the Mac. `Playtest-Build.txt` in the folder names commit and date. Options:
+`--build false` (copy only), `--data false` (the app only), `--launch true`
+(start it afterwards), `--dry-run true`. Runs as a background job; in the
+TUI key `b`.
+
+```bash
+macdbg project_playtest --project s4 --launch true
+macdbg project_edit --name s4 --playtest-keep Config/GameSettings.cfg
+```
+
 **Autostart:** `macdbg project_autostart` makes the agent start the project
 app at boot (after `--delay` s, with crash detection); `--enabled false`
 turns it off, `--now` starts it right away to try it out. Agent restarts
@@ -263,6 +283,12 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU with the agent (ports 12121, 21
 ```bash
 python3 -m unittest discover tests
 ```
+
+Status 0.3.3 (2026-11-30): 38 host unit tests pass. `project_playtest` checked
+in QEMU (test app standing in for a port): CMake build, data folder with a
+subfolder and HFS short names, app as MacBinary, `Playtest-Build.txt`,
+launch from the playtest folder (log written there), a second run skips
+unchanged data; TUI key `b`. Not on real hardware yet.
 
 Status 0.3.2 (2026-11-28): 32 host unit tests pass. `project_autotest` checked
 in QEMU (with the test app standing in for a port): pass, fail, app stays
