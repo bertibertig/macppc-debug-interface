@@ -115,6 +115,54 @@ class PlaytestTest(unittest.TestCase):
         self.assertEqual(out["data"]["kept"], ["Game.set"])
         self.assertEqual(out["psn"], "0.1234")
 
+    def test_patterns(self):
+        pats = ["Data/", "Game.set", "!Data/*.cfg  # not needed", "# comment"]
+        self.assertTrue(ops_playtest.selected("Data/a.dat", pats))
+        self.assertTrue(ops_playtest.selected("data/A.DAT", pats))
+        self.assertFalse(ops_playtest.selected("Data/x.cfg", pats))
+        self.assertFalse(ops_playtest.selected("Readme.txt", pats))
+        self.assertTrue(ops_playtest.selected("Readme.txt", ["!*.exe"]))
+        self.assertFalse(ops_playtest.selected("Setup.EXE", ["!*.exe"]))
+
+    def test_list_and_game_dir(self):
+        game = os.path.join(self.dir.name, "original")
+        os.makedirs(os.path.join(game, "data"))
+        for rel in ("data/a.dat", "data/b.dat", "Setup.exe", "Manual.pdf"):
+            with open(os.path.join(game, rel), "wb") as handle:
+                handle.write(b"orig")
+        with open(os.path.join(self.dir.name, ops_playtest.LIST_NAME), "w") as handle:
+            handle.write("# test\nData/\nGame.set\n!Data/*.cfg\n")
+        out = ops_playtest.playtest_deploy(self.t, {**self.p, "game_dir": game}, self.binary,
+                                           build=False)
+        self.assertTrue(out["list"].endswith(ops_playtest.LIST_NAME))
+        folder = "/HD/Playtest/Game PPC/"
+        got = {k[len(folder):]: v[0] for k, v in self.fake.files.items() if k.startswith(folder)}
+        # bundle wins over the original folder (case-insensitive), b.dat only in the original
+        self.assertEqual(got["Data/a.dat"], b"xxxxx")
+        self.assertNotIn("data/a.dat", got)
+        self.assertEqual(got["data/b.dat"], b"orig")
+        for absent in ("Setup.exe", "Manual.pdf", "Data/screen (Battle End - Victory).cfg"):
+            self.assertNotIn(absent, got)
+        self.assertEqual(out["data"]["selected"], 3)
+
+    def test_check_and_empty_folder(self):
+        os.makedirs(os.path.join(self.build, "Game Bundle", "Save"))
+        p = {**self.p, "target": "pb", "playtest_files": ["Data/", "Save/", "Music/", "!*.cfg"]}
+        check = ops_playtest.check_data(p, self.binary)
+        self.assertFalse(check["game_dir_set"])
+        self.assertEqual(check["missing"], ["Music/"])
+        self.assertIn("no original game folder", ops_playtest.describe_check(p, check))
+        with mock.patch.object(ops_playtest, "_target", return_value={"id": "pb", "agent": {}}), \
+                mock.patch.object(ops_playtest, "_project", return_value=p), \
+                mock.patch.object(ops_playtest, "_auto_update", return_value=None):
+            with self.assertRaises(ops_playtest.GameDataMissing):
+                ops_playtest.op_project_playtest(project="g", build=False)
+            out = ops_playtest.op_project_playtest(project="g", build=False, force=True, wait=10)
+        self.assertEqual(out["job"]["state"], "done")
+        self.assertIn("notice", out)
+        self.assertIn("/HD/Playtest/Game PPC/Save", self.fake.dirs)
+        self.assertEqual(out["job"]["result"]["data"]["selected"], 1)
+
     def test_build_command(self):
         with self.assertRaises(ops.OpError):
             ops_playtest.build_command(self.p, self.binary)

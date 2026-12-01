@@ -206,8 +206,18 @@ RumpusFTP und LaunchAPPLServer.
 kopiert App und Spieledaten in einen eigenen Ordner pro Port auf dem Mac —
 getrennt von `mac_dir`, in dem Autotests und `project_run` Logs und
 `options.cfg` umschreiben. Ordner: Feld `playtest_dir`, sonst
-`/<Volume von mac_dir>/Playtest/<Projektname>`. Spieledaten: Feld `data`
-(relativ zum Build-Ordner), sonst `<app> Bundle` neben dem Build. Dateien
+`/<Volume von mac_dir>/Playtest/<Projektname>`. Spieledaten: das
+Build-Bundle (Feld `data` relativ zum Build-Ordner, sonst `<app> Bundle`
+neben dem Build) über dem Original-Spieleordner (Feld `game_dir`, steht nur
+lokal in `targets.json`, nie im Repo). Kopiert wird nur, was die Liste des
+Ports nennt: `macdbg-playtest.txt` im Port-Repo (oder Feld
+`playtest_files`), ein Muster pro Zeile, `Ordner/` = ganzer Ordner, `!`
+schließt aus, Groß-/Kleinschreibung egal. Vor dem Start prüft macdbg, ob
+jede Zeile der Liste mindestens eine Datei findet (`macdbg playtest_check`).
+Ist kein `game_dir` eingetragen, fragt die TUI bzw. die CLI im Terminal
+danach (oder `--game-dir PFAD`); fehlen Daten, startet die Kopie nur nach
+Rückfrage bzw. mit `--force true`. Braucht ein Port später weitere Daten,
+gehören sie sofort in seine Liste. Dateien
 mit gleicher Größe werden übersprungen (abgebrochene Kopien laufen weiter),
 Namen über 31 Zeichen bekommen den HFS-Kurznamen der Ports, Dateien in
 `playtest_keep` (Einstellungen, Spielstände) werden nie überschrieben,
@@ -218,7 +228,9 @@ Hintergrund-Job; in der TUI Taste `b`.
 
 ```bash
 macdbg project_playtest --project s4 --launch true
-macdbg project_edit --name s4 --playtest-keep Config/GameSettings.cfg
+macdbg project_edit --name s4 --game-dir ~/Coding/Siedler4-PPC/game_files \
+    --playtest-keep Config/GameSettings.cfg
+macdbg playtest_check --project s4      # Daten laut Liste vollständig?
 ```
 
 **Autostart:** `macdbg project_autostart` lässt den Agent die Projekt-App
@@ -284,6 +296,11 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU mit Agent (Ports 12121, 2122-21
 ```bash
 python3 -m unittest discover tests
 ```
+
+Stand 0.3.4 (2026-12-01): 41 Host-Unit-Tests grün. Datenlisten der fünf
+Ports gegen die echten Daten geprüft (alle vollständig), Probelauf von
+`project_playtest` für JA2 in QEMU (540 Dateien, 930 MiB statt 962),
+Rückfragen der CLI im Terminal getestet.
 
 Stand 0.3.3 (2026-11-30): 38 Host-Unit-Tests grün. `project_playtest` in QEMU
 geprüft (Test-App als Stand-in für einen Port): CMake-Build, Datenordner mit

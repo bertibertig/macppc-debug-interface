@@ -202,6 +202,10 @@ PROJECT_FIELDS = {
             "(default: '<app> Bundle' next to the build)",
     "playtest_dir": "folder on the Mac for the playtest copy "
                     "(default: /<volume of mac_dir>/Playtest/<name>)",
+    "game_dir": "original game folder on this host (local only, never in a repo); playtest "
+                "data missing from the build bundle comes from here",
+    "playtest_files": "list of the data a playtest needs (patterns, '!' excludes), as file "
+                      "relative to repo (default: macdbg-playtest.txt) or list",
     "playtest_keep": "files in the playtest folder never overwritten once there (settings, saves)",
     "notes": "free text",
 }
@@ -243,6 +247,8 @@ def _project_entry(raw: dict, key: str) -> dict:
     if "clean" not in entry:
         entry["clean"] = list(entry["logs"])
     build = entry.get("build")
+    if entry.get("game_dir"):
+        entry["game_dir"] = os.path.abspath(os.path.expanduser(entry["game_dir"]))
     if build and entry.get("repo") and not os.path.isabs(os.path.expanduser(build)):
         entry["build"] = os.path.join(entry["repo"], build)
     elif build:

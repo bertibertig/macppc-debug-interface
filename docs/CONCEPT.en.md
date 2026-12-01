@@ -219,6 +219,9 @@ A port is a **project** in the same `targets.json`:
   (default `/<volume>/Playtest/<name>`), apart from `mac_dir`; same size is
   skipped, `playtest_keep` never overwritten, HFS short names as in the
   ports, `Playtest-Build.txt` with the commit. Background job.
+  Data: bundle over `game_dir` (original game folder, local only), filtered
+  by the port's `macdbg-playtest.txt`; `playtest_check` checks that every
+  line finds files, otherwise ask or `force`.
 - `project_status`, `project_logs`, `project_add/edit/remove`, `projects`.
 
 ### 2.3b Self-update (since 0.2)

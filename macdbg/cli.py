@@ -65,6 +65,30 @@ def show(result, as_json: bool):
         print(result)
 
 
+def _call_interactive(name, spec, kwargs):
+    """Runs the op; for project_playtest on a terminal, asks for a missing
+    game folder and whether to start without complete game data."""
+    if name != "project_playtest" or not sys.stdin.isatty():
+        return spec.func(**kwargs)
+    from .ops_playtest import GameDataMissing
+    asked = False
+    while True:
+        try:
+            return spec.func(**kwargs)
+        except GameDataMissing as error:
+            print(str(error), file=sys.stderr)
+            if not error.check["game_dir_set"] and not asked:
+                asked = True
+                answer = input("original game folder (empty: skip): ").strip()
+                if answer:
+                    kwargs["game_dir"] = answer
+                    continue
+            if input("force start anyway? [y/N] ").strip().lower() in ("y", "yes", "j", "ja"):
+                kwargs["force"] = True
+                continue
+            raise OpError("cancelled: game data incomplete") from None
+
+
 def main(argv=None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -90,7 +114,7 @@ def main(argv=None) -> int:
     spec = OPS[args._op]
     kwargs = {name: getattr(args, name) for name in spec.params}
     try:
-        result = spec.func(**kwargs)
+        result = _call_interactive(args._op, spec, kwargs)
         # Background jobs die with this process: on the CLI, wait for them.
         if isinstance(result, dict):
             job = result.get("job") if isinstance(result.get("job"), dict) else (

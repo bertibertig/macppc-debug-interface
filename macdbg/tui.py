@@ -388,7 +388,7 @@ class TUI:
             return
         existing = config.load_for_write().get("projects", {}).get(name, {})
         fields = {}
-        for key in ("target", "mac_dir", "app", "repo", "build", "logs", "launch"):
+        for key in ("target", "mac_dir", "app", "repo", "build", "logs", "launch", "game_dir"):
             value = existing.get(key, self.current if key == "target" else "")
             shown = ", ".join(value) if isinstance(value, list) else str(value or "")
             answer = self.prompt(f"{key} ({config.PROJECT_FIELDS[key][:40]})", shown)
@@ -415,6 +415,32 @@ class TUI:
         except (config.ConfigError, ops.OpError) as error:
             self.say(str(error), 2)
             return
+        binary = p.get("build") or ""
+        game_dir = None
+        if not p.get("game_dir"):
+            self.say(f"{project}: no original game folder registered (stored locally only)", 3)
+            game_dir = self.prompt("original game folder (empty: skip)", "")
+            if game_dir is None:
+                return
+            if game_dir:
+                try:
+                    p = ops_playtest.set_game_dir(p, game_dir)
+                    self.say(f"{project}: game_dir = {p['game_dir']}", 1)
+                except ops.OpError as error:
+                    self.say(str(error), 2)
+                    return
+        check = ops_playtest.check_data(p, binary)
+        force = False
+        if not check["complete"]:
+            self.say(ops_playtest.describe_check(p, check), 2)
+            answer = self.prompt("game data incomplete - force start anyway? (y/n)", "n")
+            if not answer or answer[:1].lower() not in ("y", "j"):
+                self.say("cancelled", 3)
+                return
+            force = True
+        else:
+            self.say(f"{project}: game data complete ({check['files']} files, "
+                     f"{check['bytes'] // 1048576} MB, list {check['list'] or 'none'})", 1)
         build = self.prompt("compile first? (y/n)", "y")
         if build is None:
             return
@@ -424,7 +450,7 @@ class TUI:
 
         def playtest():
             out = ops.OPS["project_playtest"].func(project=project, build=build[:1].lower() != "n",
-                                                   launch=launch[:1].lower() == "y")
+                                                   launch=launch[:1].lower() == "y", force=force)
             job, seen = out["job"], 0
             from . import jobs
             handle = jobs.get(job["id"])

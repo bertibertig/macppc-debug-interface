@@ -205,8 +205,18 @@ classic-mac-hardware MCP with RumpusFTP and LaunchAPPLServer.
 copies the app and its game data into a folder of its own per port on the
 Mac — apart from `mac_dir`, where autotests and `project_run` rewrite logs
 and `options.cfg`. Folder: field `playtest_dir`, else
-`/<volume of mac_dir>/Playtest/<project name>`. Game data: field `data`
-(relative to the build folder), else `<app> Bundle` next to the build.
+`/<volume of mac_dir>/Playtest/<project name>`. Game data: the build
+bundle (field `data` relative to the build folder, else `<app> Bundle`
+next to the build) over the original game folder (field `game_dir`, kept
+only locally in `targets.json`, never in a repo). Only what the port's
+list names is copied: `macdbg-playtest.txt` in the port repo (or field
+`playtest_files`), one pattern per line, `folder/` = whole folder, `!`
+excludes, case-insensitive. Before the start macdbg checks that every line
+of the list finds at least one file (`macdbg playtest_check`). Without a
+`game_dir` the TUI or the CLI on a terminal asks for it (or
+`--game-dir PATH`); with data missing the copy only starts after asking or
+with `--force true`. When a port needs more data later, it goes into its
+list right away.
 Files of the same size are skipped (an interrupted copy resumes), names
 longer than 31 characters get the ports' HFS short name, files in
 `playtest_keep` (settings, saves) are never overwritten once they are on
@@ -217,7 +227,9 @@ TUI key `b`.
 
 ```bash
 macdbg project_playtest --project s4 --launch true
-macdbg project_edit --name s4 --playtest-keep Config/GameSettings.cfg
+macdbg project_edit --name s4 --game-dir ~/Coding/Siedler4-PPC/game_files \
+    --playtest-keep Config/GameSettings.cfg
+macdbg playtest_check --project s4      # game data complete per the list?
 ```
 
 **Autostart:** `macdbg project_autostart` makes the agent start the project
@@ -283,6 +295,11 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU with the agent (ports 12121, 21
 ```bash
 python3 -m unittest discover tests
 ```
+
+Status 0.3.4 (2026-12-01): 41 host unit tests pass. The five ports' data
+lists checked against the real data (all complete), a dry run of
+`project_playtest` for JA2 in QEMU (540 files, 930 MiB instead of 962),
+the CLI's questions on a terminal tested.
 
 Status 0.3.3 (2026-11-30): 38 host unit tests pass. `project_playtest` checked
 in QEMU (test app standing in for a port): CMake build, data folder with a
