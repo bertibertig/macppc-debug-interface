@@ -17,9 +17,29 @@ import subprocess
 import sys
 import time
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+def _find_repo() -> str:
+    """The macdbg checkout: $MACDBG_REPO, else the folder above this package
+    (an editable install or python3 -m macdbg in the repo). A plain
+    `pip/pipx install .` copies only the package into site-packages: then
+    there is no checkout and checkout_present() is False."""
+    return os.path.abspath(os.path.expanduser(os.environ.get("MACDBG_REPO") or
+                                              os.path.dirname(os.path.dirname(
+                                                  os.path.abspath(__file__)))))
+
+
+REPO = _find_repo()
 AGENT_BIN = os.path.join(REPO, "agent", "build", "MacDbgAgent.bin")
 _VERSION = re.compile(r"MacDbgAgent (\S+)(?: build (\S+))?")
+
+
+def checkout_present() -> bool:
+    """REPO is a macdbg checkout (agent sources and tools there)."""
+    return (os.path.isdir(os.path.join(REPO, "agent", "src"))
+            and os.path.isfile(os.path.join(REPO, "tools", "build-agent.sh")))
+
+
+NO_CHECKOUT = ("no macdbg checkout at " + REPO + " (installed as a copy: reinstall with "
+               "`pipx install --force -e <repo>` or set MACDBG_REPO)")
 
 
 def agent_sources() -> list[str]:

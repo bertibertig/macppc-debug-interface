@@ -202,6 +202,8 @@ PROJECT_FIELDS = {
             "(default: '<app> Bundle' next to the build)",
     "playtest_dir": "folder on the Mac for the playtest copy "
                     "(default: /<volume of mac_dir>/Playtest/<name>)",
+    "playtest_dirs": "playtest folder per other target {target: folder} "
+                     "(default: /<playtest_root of that target>/<name>)",
     "game_dir": "original game folder on this host (local only, never in a repo); playtest "
                 "data missing from the build bundle comes from here",
     "playtest_files": "list of the data a playtest needs (patterns, '!' excludes), as file "

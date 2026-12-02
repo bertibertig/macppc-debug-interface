@@ -207,8 +207,11 @@ Ein Port ist ein **Projekt** im selben `targets.json`:
   `<repo>/.macdbg/runs/<run>/`. Mit `launch: launchappl` geht derselbe Lauf
   über den Listener des Agents (inkl. `out`).
 - `project_playtest` (ab 0.3.3): bauen (`build_cmd` bzw. `cmake --build`)
-  → App + Spieledaten (`data`, Standard `<app> Bundle`) nach `playtest_dir`
-  (Standard `/<Volume>/Playtest/<Name>`), getrennt von `mac_dir`; gleiche
+  → App + Spieledaten (`data`, Standard `<app> Bundle`) in den
+  Playtest-Ordner: `playtest_dirs[Ziel]`, auf dem eigenen Ziel
+  `playtest_dir`, sonst `<playtest_root des Ziels>/<Name>` (beim Anlegen
+  des Ziels `/<Startvolume>/Playtests`), sonst `/<Volume von mac_dir>/Playtest/<Name>`
+  bzw. `/<root>/<Name>`; getrennt von `mac_dir`; gleiche
   Größe wird übersprungen, `playtest_keep` nie überschrieben, HFS-Kurznamen
   wie in den Ports, `Playtest-Build.txt` mit Commit. Hintergrund-Job.
   Daten: Bundle über `game_dir` (Original-Spieleordner, nur lokal), gefiltert

@@ -232,6 +232,79 @@ class TUI:
             s.timeout(250)
 
     # --------------------------------------------------------------- actions
+    def choose(self, title: str, items: list[tuple[str, str]], default: str = "") -> str | None:
+        """Pick one of items [(key, label)] from a list in a box: arrow keys
+        (and page up/down), Enter takes it, Esc cancels; typing jumps to the first key that
+        starts with the typed letters. Returns the key or None."""
+        if not items:
+            return None
+        s = self.screen
+        keys = [k for k, _ in items]
+        index = keys.index(default) if default in keys else 0
+        typed = ""
+        s.timeout(-1)
+        try:
+            while True:
+                height, width = s.getmaxyx()
+                rows = max(1, min(len(items), height - 6))
+                box_w = min(width - 2, max(len(title) + 4, *(len(k) + len(l) + 8 for k, l in items)))
+                top, left = max(1, (height - rows - 2) // 2), max(0, (width - box_w) // 2)
+                first = min(max(0, index - rows + 1), max(0, len(items) - rows))
+                win = curses.newwin(rows + 2, box_w, top, left)
+                win.box()
+                win.addstr(0, 2, f" {title} "[:box_w - 4], curses.A_BOLD)
+                for row, (key, label) in enumerate(items[first:first + rows]):
+                    text = f" {key:<12} {label}" if label else f" {key}"
+                    attr = curses.color_pair(7) if first + row == index else 0
+                    win.addstr(1 + row, 1, text.ljust(box_w - 2)[:box_w - 2], attr)
+                hint = " ↑↓ Enter  Esc "
+                if box_w > len(hint) + 4:
+                    win.addstr(rows + 1, box_w - len(hint) - 2, hint)
+                win.refresh()
+                key = s.get_wch()
+                if key in ("\n", "\r", curses.KEY_ENTER):
+                    return keys[index]
+                if key == "\x1b":
+                    return None
+                if key in (curses.KEY_UP,):
+                    index, typed = max(0, index - 1), ""
+                elif key in (curses.KEY_DOWN,):
+                    index, typed = min(len(items) - 1, index + 1), ""
+                elif key == curses.KEY_PPAGE:
+                    index = max(0, index - rows)
+                elif key == curses.KEY_NPAGE:
+                    index = min(len(items) - 1, index + rows)
+                elif key in (curses.KEY_BACKSPACE, "\x7f", "\b"):
+                    typed = typed[:-1]
+                elif isinstance(key, str) and key.isprintable():
+                    typed += key.lower()
+                    match = [i for i, k in enumerate(keys) if k.lower().startswith(typed)]
+                    if match:
+                        index = match[0]
+                    else:
+                        typed = key.lower()
+                        match = [i for i, k in enumerate(keys) if k.lower().startswith(typed)]
+                        index = match[0] if match else index
+        finally:
+            s.timeout(250)
+            s.touchwin()
+            self.draw()
+
+    def choose_project(self, title: str, new: bool = False) -> str | None:
+        """A registered project from a list (new=True adds '+ new project')."""
+        projects = config.all_projects()
+        items = [(key, f"{p.get('name') or ''}  [{p.get('target', '')}]")
+                 for key, p in sorted(projects.items())]
+        if new:
+            items.append(("+ new", "register a new project"))
+        if not items:
+            self.say("no projects yet: a = add", 3)
+            return None
+        choice = self.choose(title, items, self.current_project())
+        if choice == "+ new":
+            return self.prompt("new project id (e.g. s4)") or None
+        return choice
+
     def need_target(self) -> str | None:
         if not self.current:
             self.say("no target selected", 2)
@@ -378,6 +451,40 @@ class TUI:
         self.reload()
         if key in self.names:
             self.selected = self.names.index(key)
+        if "agent" in entry:
+            self.ask_playtest_root(key, existing.get("playtest_root", ""))
+
+    def ask_playtest_root(self, key: str, current: str):
+        """Where playtest copies go on this Mac: /<startup volume>/<subfolder>,
+        the volume asked from the agent (first one in SITE INFO)."""
+        from . import ops_playtest
+        if current:
+            answer = self.prompt("playtest folder on this Mac (empty: none)", current)
+            if answer is None or answer.rstrip("/") == current:
+                return
+            folder = answer
+        else:
+            self.say(f"{key}: asking the agent for the startup volume ...", 3)
+            try:
+                volume = ops_playtest.detect_playtest_root(self.targets[key], "")
+            except Exception as error:
+                self.say(f"{key}: cannot ask the agent ({error})", 3)
+                folder = self.prompt("playtest folder on this Mac (/Volume/Folder, empty: none)", "")
+            else:
+                sub = self.prompt(f"playtest copies to {volume}: subfolder "
+                                  f"(empty: top level, Esc: none)", "Playtests")
+                if sub is None:
+                    return
+                folder = f"{volume}/{sub.strip().strip('/')}" if sub.strip() else volume
+            if not folder:
+                return
+        try:
+            folder = ops_playtest.set_playtest_root(key, folder)
+        except ops.OpError as error:
+            self.say(str(error), 2)
+            return
+        self.reload()
+        self.say(f"{key}: playtest copies go to {folder or '(nothing set)'}/<project>", 1)
 
     def do_deploy(self):
         name = self.need_target()
@@ -416,7 +523,7 @@ class TUI:
             self.say(f"    repo {p.get('repo', '-')}  build {p.get('build', '-')}  logs {', '.join(p['logs']) or '-'}")
 
     def do_project_edit(self):
-        name = self.prompt("project id (new or existing)", self.current_project())
+        name = self.choose_project("add/edit project", new=True)
         if not name:
             return
         existing = config.load_for_write().get("projects", {}).get(name, {})
@@ -438,21 +545,49 @@ class TUI:
 
     def do_playtest(self):
         from . import ops_playtest
-        project = self.prompt("playtest copy of project (build, copy app + game data)",
-                              self.current_project())
+        project = self.choose_project("playtest copy of project")
         if not project:
             return
         try:
             p = config.project(project)
-            folder = ops_playtest.playtest_dir(p)
-        except (config.ConfigError, ops.OpError) as error:
+        except config.ConfigError as error:
             self.say(str(error), 2)
+            return
+        # default: the target selected in the list when it is another Mac than
+        # the project's (the same host under another entry keeps the project's)
+        target = p.get("target") or ""
+        chosen = self.targets.get(self.current or "")
+        if chosen and chosen.get("host") != self.targets.get(target, {}).get("host"):
+            target = chosen["id"]
+        target = self.choose(f"copy {project} to target",
+                             [(k, self.targets[k].get("name", "")) for k in self.names], target)
+        if not target:
+            return
+        t = self.targets[target]
+        try:
+            folder = ops_playtest.playtest_dir(p, t)
+        except ops.OpError:
+            folder = ""
+        if ops_playtest._foreign(p, t):
+            answer = self.prompt(f"playtest folder on {target} (/Volume/Folder)", folder)
+            if not answer:
+                return
+            if answer.rstrip("/") != folder:
+                try:
+                    p = ops_playtest.set_playtest_dir(p, t, answer)
+                    folder = ops_playtest.playtest_dir(p, t)
+                except ops.OpError as error:
+                    self.say(str(error), 2)
+                    return
+            self.say(f"{project}: playtest folder on {target} = {folder} (remembered)", 1)
+        elif not folder:
+            self.say(f"project {project}: no playtest folder (set playtest_dir or mac_dir)", 2)
             return
         binary = p.get("build") or ""
         data, full = True, False
         try:
-            self.say(f"{project}: looking at {folder} on the Mac ...", 3)
-            state = ops_playtest.peek(project)
+            self.say(f"{project}: looking at {folder} on {target} ...", 3)
+            state = ops_playtest.peek(project, target)
         except Exception as error:  # no connection: decide during the copy
             self.say(f"{project}: cannot look on the Mac ({error})", 3)
             state = {"copied": False}
@@ -506,7 +641,8 @@ class TUI:
             return
 
         def playtest():
-            out = ops.OPS["project_playtest"].func(project=project, build=build[:1].lower() != "n",
+            out = ops.OPS["project_playtest"].func(project=project, target=target,
+                                                   build=build[:1].lower() != "n",
                                                    launch=launch[:1].lower() == "y", force=force,
                                                    data=data, full=full)
             job, seen = out["job"], 0
@@ -603,15 +739,14 @@ class TUI:
         elif action == "projects":
             self.do_projects()
         elif action == "pselect":
-            project = self.prompt("select project", self.current_project())
+            project = self.choose_project("select project")
             if project:
                 self.run("select", lambda: self.say(json.dumps(ops.OPS["project_select"].func(name=project),
                                                                default=str)[:1500], 1))
         elif action == "pedit":
             self.do_project_edit()
         elif action == "prun":
-            project = self.prompt("run project (uploads build, launches, collects logs)",
-                                  self.current_project())
+            project = self.choose_project("run project (upload, launch, collect logs)")
             if project:
                 def run_project():
                     out = ops.OPS["project_run"].func(project=project, wait=900)

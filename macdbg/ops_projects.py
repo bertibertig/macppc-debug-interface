@@ -60,6 +60,8 @@ def ensure_agent_current(t, force: bool = False, progress=None) -> dict:
     """Replace the target's agent when its build differs from this checkout."""
     if not _has(t, "agent"):
         return {"skipped": "no agent entry"}
+    if not update.checkout_present():  # an installed copy cannot build or compare the agent
+        return {"skipped": update.NO_CHECKOUT}
     want = update.agent_source_hash()
     try:
         reply = _agent_version(t)
@@ -504,6 +506,8 @@ def op_agent_update(target=None, force=False):
     deploy=Param(bool, True, "update the agents"), targets=Param(list, None, "target ids (default: all with agent)"),
     restart=Param(bool, True, "re-exec the MCP server when host code changed"))
 def op_framework_update(pull=True, test=True, deploy=True, targets=None, restart=True):
+    if not update.checkout_present():
+        raise OpError(update.NO_CHECKOUT)
     steps = {}
     before = update.repo_state(fetch=pull)
     steps["git_before"] = before

@@ -102,6 +102,46 @@ class PlaytestTest(unittest.TestCase):
         with self.assertRaises(ops.OpError):
             ops_playtest.playtest_dir({"id": "n"})
 
+    def test_folder_on_other_target(self):
+        p = {**self.p, "target": "pb", "playtest_dir": "/X/Y"}
+        own, imac = {"id": "pb"}, {"id": "imac", "root": "Playtesting"}
+        self.assertEqual(ops_playtest.playtest_dir(p, own), "/X/Y")
+        self.assertEqual(ops_playtest.playtest_dir(p, imac), "/Playtesting/Game PPC")
+        with self.assertRaises(ops.OpError):
+            ops_playtest.playtest_dir(p, {"id": "other", "root": ""})
+        p["playtest_dirs"] = {"imac": "/Mac HD/Spiele/Game/"}
+        self.assertEqual(ops_playtest.playtest_dir(p, imac), "/Mac HD/Spiele/Game")
+        self.assertEqual(ops_playtest.playtest_dir(p, own), "/X/Y")
+
+    def test_playtest_root_of_target(self):
+        p = {**self.p, "target": "pb"}
+        imac = {"id": "imac", "root": "Old", "playtest_root": "/Mac HD/Playtests/"}
+        self.assertEqual(ops_playtest.playtest_dir(p, imac), "/Mac HD/Playtests/Game PPC")
+        own = {"id": "pb", "playtest_root": "/HD/Playtests"}
+        self.assertEqual(ops_playtest.playtest_dir(p, own), "/HD/Playtests/Game PPC")
+        # an explicit project folder still wins on the own target
+        self.assertEqual(ops_playtest.playtest_dir({**p, "playtest_dir": "/X/Y"}, own), "/X/Y")
+        self.assertEqual(ops_playtest.playtest_dir(
+            {**p, "playtest_dirs": {"imac": "/A/B"}}, imac), "/A/B")
+
+    def test_startup_volume(self):
+        info = ("machine=iMac\nvolume=Mac CD size_mb=600 free_mb=0 locked\n"
+                "volume=Macintosh HD size_mb=1984 free_mb=900\nvolume=Data size_mb=10 free_mb=5")
+        self.assertEqual(ops_playtest.startup_volume(info), "Macintosh HD")
+        self.assertIsNone(ops_playtest.startup_volume("machine=iMac"))
+        self.fake.site = lambda command: "volume=Ruby HD size_mb=8000 free_mb=1984"
+        t = {"id": "imac", "agent": {}}
+        self.assertEqual(ops_playtest.detect_playtest_root(t), "/Ruby HD/Playtests")
+        self.assertEqual(ops_playtest.detect_playtest_root(t, ""), "/Ruby HD")
+
+    def test_deploy_to_other_target(self):
+        p = {**self.p, "target": "pb"}
+        out = ops_playtest.playtest_deploy({"id": "imac", "agent": {}, "root": "Play"}, p,
+                                           self.binary, build=False)
+        self.assertEqual(out["target"], "imac")
+        self.assertEqual(out["folder"], "/Play/Game PPC")
+        self.assertTrue(any(k.startswith("/Play/Game PPC/") for k in self.fake.files))
+
     def test_deploy_copies_data_and_app(self):
         out = ops_playtest.playtest_deploy(self.t, self.p, self.binary, build=False)
         folder = "/HD/Playtest/Game PPC"

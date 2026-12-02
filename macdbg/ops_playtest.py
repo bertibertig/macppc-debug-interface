@@ -48,16 +48,101 @@ def _hfs_folder_name(text: str) -> str:
     return text.replace(":", "-").replace("/", "-")[:31].strip()
 
 
-def playtest_dir(p) -> str:
-    """The project's playtest folder: field playtest_dir, else
-    /<volume of mac_dir>/Playtest/<project name>."""
+def _foreign(p, t) -> bool:
+    """t is another Mac than the project's own target."""
+    return bool(t and p.get("target") and t["id"] != p["target"])
+
+
+def playtest_dir(p, t=None) -> str:
+    """The project's playtest folder on target t (default: the project's
+    target), first match of: project field playtest_dirs[t]; on the
+    project's own target its field playtest_dir; the target's playtest_root
+    (set when the target is added: /<startup volume>/Playtests) +
+    /<project name>; on the own target /<volume of mac_dir>/Playtest/<name>;
+    on another target /<root of that target>/<name>."""
+    name = _hfs_folder_name(p.get("name") or p["id"])
+    if t and (p.get("playtest_dirs") or {}).get(t["id"]):
+        return p["playtest_dirs"][t["id"]].rstrip("/")
+    if not _foreign(p, t) and p.get("playtest_dir"):
+        return p["playtest_dir"].rstrip("/")
+    if t and (t.get("playtest_root") or "").strip("/"):
+        return f"/{t['playtest_root'].strip('/')}/{name}"
+    if _foreign(p, t):
+        if (t.get("root") or "").strip("/"):
+            return f"/{t['root'].strip('/')}/{name}"
+        raise OpError(f"project {p['id']}: no playtest folder on target {t['id']} "
+                      f"(target_playtest_root --target {t['id']} sets one for the Mac, "
+                      f"folder='/Volume/Folder' one for this project)")
     if p.get("playtest_dir"):
         return p["playtest_dir"].rstrip("/")
     if not p.get("mac_dir"):
         raise OpError(f"project {p['id']}: neither playtest_dir nor mac_dir set "
                       f"(project_edit --name {p['id']} --playtest-dir '/Volume/Playtest/Name')")
     volume = [part for part in p["mac_dir"].split("/") if part][0]
-    return f"/{volume}/Playtest/{_hfs_folder_name(p.get('name') or p['id'])}"
+    return f"/{volume}/Playtest/{name}"
+
+
+def startup_volume(info: str) -> str | None:
+    """The startup volume from the agent's SITE INFO: Mac OS mounts it first,
+    so it is the first volume listed (locked ones, CDs, skipped)."""
+    for line in info.splitlines():
+        m = re.search(r"volume=(.*?) size_mb=\d+ free_mb=\d+( locked)?", line)
+        if m and not m.group(2):
+            return m.group(1)
+    return None
+
+
+def detect_playtest_root(t, subfolder="Playtests") -> str:
+    """/<startup volume>[/<subfolder>] of target t, asked from its agent."""
+    if not _has(t, "agent"):
+        raise OpError(f"target {t['id']} has no agent: give the folder yourself")
+    with agent(t, probe=True) as a:
+        volume = startup_volume(a.site("INFO"))
+    if not volume:
+        raise OpError(f"target {t['id']}: no writable volume in SITE INFO")
+    sub = (subfolder or "").strip().strip("/")
+    return f"/{volume}/{sub}" if sub else f"/{volume}"
+
+
+def set_playtest_root(target_id, folder) -> str:
+    """Save the target's playtest_root (empty string removes it)."""
+    folder = (folder or "").strip().rstrip("/")
+    if folder and (not folder.startswith("/") or ":" in folder):
+        raise OpError(f"playtest folder {folder!r}: give /Volume or /Volume/Folder")
+    raw = config.load_for_write()
+    entry = raw.get("targets", {}).get(target_id)
+    if entry is None:
+        raise OpError(f"unknown target {target_id!r} (only targets.json entries can be changed)")
+    if folder:
+        entry["playtest_root"] = folder
+    else:
+        entry.pop("playtest_root", None)
+    config.save_raw(raw)
+    return folder
+
+
+@op("projects", "Set the folder on a Mac where playtest copies go (target field playtest_root; "
+    "each project gets <folder>/<project name> there, unless the project sets playtest_dir or "
+    "playtest_dirs). Without folder it asks the agent for the startup volume and uses "
+    "/<startup volume>/<subfolder>.",
+    target=Param(str, None, "target id (default: $MACDBG_TARGET or 'default')"),
+    subfolder=Param(str, "Playtests", "folder on the startup volume (empty: its top level)"),
+    folder=Param(str, None, "full path instead of detecting (/Volume/Folder; '' removes it)"))
+def op_target_playtest_root(target=None, subfolder="Playtests", folder=None):
+    t = _target(target)
+    root = folder if folder is not None else detect_playtest_root(t, subfolder)
+    return {"target": t["id"], "playtest_root": set_playtest_root(t["id"], root) or None}
+
+
+def set_playtest_dir(p, t, folder) -> dict:
+    """Remember the playtest folder of project p on target t (playtest_dirs)."""
+    from .ops_projects import _write_project
+    folder = folder.strip()
+    if not folder.startswith("/") or len(folder.strip("/").split("/")) < 2:
+        raise OpError(f"playtest folder {folder!r}: give /Volume/Folder")
+    dirs = {**(p.get("playtest_dirs") or {}), t["id"]: folder.rstrip("/")}
+    _write_project(p["id"], {"playtest_dirs": dirs}, create=False)
+    return _project(p["id"], need_mac_dir=False)
 
 
 def data_dir(p, binary: str) -> str | None:
@@ -362,7 +447,7 @@ def peek(project=None, target=None, binary=None) -> dict:
     p = _project(project, need_mac_dir=False)
     t = _target(target or p["target"])
     binary = os.path.abspath(binary or p.get("build") or "")
-    folder = playtest_dir(p)
+    folder = playtest_dir(p, t)
     fp = fingerprint(local_files(p, binary))
     with agent(t) as a:
         a.root = ""
@@ -376,7 +461,7 @@ def playtest_deploy(t, p, binary, build=True, data=True, launch=False, dry_run=F
     compares every data file anyway."""
     say = progress or (lambda text: None)
     meter = _meter_of(progress) or (lambda **fields: None)
-    folder = playtest_dir(p)
+    folder = playtest_dir(p, t)
     out = {"project": p["id"], "target": t["id"], "folder": folder}
     if build:
         out["build"] = run_build(p, binary, progress=say)
@@ -531,14 +616,15 @@ def set_game_dir(p, path) -> dict:
     "bundle or the game folder. mac=true also asks the Mac whether that data is already in the "
     "playtest folder and unchanged (Playtest-Data.txt), i.e. whether only the app needs copying.",
     project=PROJECT, binary=Param(str, None, "override the build"),
-    mac=Param(bool, False, "also check the playtest folder on the Mac"))
-def op_playtest_check(project=None, binary=None, mac=False):
+    mac=Param(bool, False, "also check the playtest folder on the Mac"),
+    target=Param(str, None, "override the project's target (for mac=true)"))
+def op_playtest_check(project=None, binary=None, mac=False, target=None):
     p = _project(project, need_mac_dir=False)
     binary = os.path.abspath(binary or p.get("build") or "")
     check = check_data(p, binary)
     check["message"] = describe_check(p, check) or "ok"
     if mac:
-        check["mac"] = peek(p["id"], binary=binary)
+        check["mac"] = peek(p["id"], target, binary=binary)
     return check
 
 
@@ -555,7 +641,10 @@ def op_playtest_check(project=None, binary=None, mac=False):
     "copying, the job checks the free space of the Mac volume (SITE INFO) against what is to "
     "copy (+5 percent + 2 MB) and stops if it does not fit (volumes over 2 GB report at most 2 GB: "
     "there only a note). Background job; job_status shows progress (files and bytes done/total).",
-    project=PROJECT, target=Param(str, None, "override the project's target"),
+    project=PROJECT, target=Param(str, None, "override the project's target (copy to another "
+                                  "Mac; its folder: playtest_dirs, else /<target root>/<name>)"),
+    folder=Param(str, None, "playtest folder on that target (remembered per target in "
+                 "playtest_dirs)"),
     build=Param(bool, True, "compile first"), data=Param(bool, True, "copy the game data"),
     launch=Param(bool, False, "start the copy afterwards"),
     full=Param(bool, False, "compare every game data file even if Playtest-Data.txt says the "
@@ -567,17 +656,19 @@ def op_playtest_check(project=None, binary=None, mac=False):
     wait=Param(float, 0.0, "seconds to block for the job"))
 def op_project_playtest(project=None, target=None, build=True, data=True, launch=False,
                         full=False, binary=None, dry_run=False, game_dir=None, force=False,
-                        wait=0.0):
+                        wait=0.0, folder=None):
     p = _project(project, need_mac_dir=False)
     if game_dir:
         p = set_game_dir(p, game_dir)
     t = _target(target or p["target"])
+    if folder:
+        p = set_playtest_dir(p, t, folder)
     if not _has(t, "agent"):
         raise OpError(f"project_playtest needs MacDbgAgent on {t['id']}")
     binary = os.path.abspath(binary or p.get("build") or "")
     if not binary or (not build and not os.path.isfile(binary)):
         raise OpError(f"build not found: {binary} (set the project's build or pass binary)")
-    playtest_dir(p)  # fail early without a folder
+    playtest_dir(p, t)  # fail early without a folder
     if build:
         build_command(p, binary)
     check = check_data(p, binary) if data else None
@@ -588,7 +679,7 @@ def op_project_playtest(project=None, target=None, build=True, data=True, launch
                      launch, dry_run, force, full)
     if wait:
         jobs.wait(job.id, wait)
-    out = {"agent_update": note, "folder": playtest_dir(p), "job": job.as_dict()}
+    out = {"agent_update": note, "target": t["id"], "folder": playtest_dir(p, t), "job": job.as_dict()}
     if check:
         out["data_check"] = {k: check[k] for k in ("game_dir", "list", "files", "bytes", "missing")}
         if not check["game_dir_set"]:

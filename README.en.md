@@ -50,6 +50,10 @@ pip install -e .          # provides the `macdbg` command (optional)
 tools/macdbg-setup        # checks, agent build, then the TUI
 ```
 
+Install editable only (`pip install -e .` or `pipx install -e .`):
+macdbg needs the checkout's agent sources and `tools/` to keep the agent
+on the Macs current. A copy (`pipx install .`) skips the agent update with
+a note (or set `MACDBG_REPO` to the checkout).
 Without installing, everything also works as `python3 -m macdbg …` in the
 repo folder. **Open the TUI:** `macdbg tui` (or `python3 -m macdbg tui`).
 
@@ -118,7 +122,9 @@ LaunchAPPL -e tcp --tcp-address <Mac> S4PPC.bin   # the unmodified Retro68 clien
 Without `--project`, the project whose repo contains the working directory
 applies, otherwise the last selection. No more copying LaunchAPPLServer
 into game folders. In the TUI: `l` list, `g` select, `a` add/edit,
-`r` run, `b` playtest copy, `u` framework update.
+`r` run, `b` playtest copy, `u` framework update. Project and target
+are picked from a list (arrow keys, typing jumps to the name, Enter, Esc
+cancels; with `a`, "+ new" registers a new project).
 
 Updates: the agent's build id is a hash of its sources. If the agent on a
 Mac differs, `project_select`/`project_run` replace it automatically
@@ -204,8 +210,20 @@ classic-mac-hardware MCP with RumpusFTP and LaunchAPPLServer.
 (project field `build_cmd`, else `cmake --build` of the build folder) and
 copies the app and its game data into a folder of its own per port on the
 Mac — apart from `mac_dir`, where autotests and `project_run` rewrite logs
-and `options.cfg`. Folder: field `playtest_dir`, else
-`/<volume of mac_dir>/Playtest/<project name>`. Game data: the build
+and `options.cfg`. Folder (first match): project field
+`playtest_dirs[target]`; on the project's own target field
+`playtest_dir`; `<playtest_root of the target>/<project name>`; on the own
+target `/<volume of mac_dir>/Playtest/<project name>`; else
+`/<root of the target>/<project name>`. **Playtest folder per Mac:** when
+a target with an agent is added, the TUI asks the agent for the startup
+volume (the first one in `SITE INFO`) and offers
+`/<startup volume>/Playtests` (subfolder editable, empty = top level,
+Esc = none); saved as target field `playtest_root`. Without the TUI:
+`macdbg target_playtest_root --target <id>` (or `--folder` for a path of
+your own). To another Mac: `--target <id>` (the TUI asks for the target,
+preset to the selected machine, and for the folder there; a different
+folder is remembered per project in `playtest_dirs`, as is
+`--folder`). Game data: the build
 bundle (field `data` relative to the build folder, else `<app> Bundle`
 next to the build) over the original game folder (field `game_dir`, kept
 only locally in `targets.json`, never in a repo). Only what the port's
@@ -246,6 +264,8 @@ macdbg project_playtest --project s4 --launch true
 macdbg project_edit --name s4 --game-dir ~/Coding/Siedler4-PPC/game_files \
     --playtest-keep Config/GameSettings.cfg
 macdbg playtest_check --project s4      # game data complete per the list?
+macdbg target_playtest_root --target iMacG3          # /<startup volume>/Playtests
+macdbg project_playtest --project s4 --target iMacG3
 ```
 
 **Autostart:** `macdbg project_autostart` makes the agent start the project

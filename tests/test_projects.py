@@ -36,6 +36,15 @@ class ProjectRegistryTest(unittest.TestCase):
     def call(self, op_name, **kwargs):
         return ops.OPS[op_name].func(**kwargs)
 
+    def test_target_playtest_root(self):
+        out = self.call("target_playtest_root", target="pb", folder="/Mac HD/Playtests/")
+        self.assertEqual(out["playtest_root"], "/Mac HD/Playtests")
+        self.assertEqual(config.target("pb")["playtest_root"], "/Mac HD/Playtests")
+        self.call("target_playtest_root", target="pb", folder="")
+        self.assertNotIn("playtest_root", config.target("pb"))
+        with self.assertRaises(ops.OpError):
+            self.call("target_playtest_root", target="pb", folder="Mac HD:Playtests")
+
     def test_import_keeps_passwords_out(self):
         with open(config.TARGETS_PATH) as handle:
             self.assertNotIn("secret", handle.read())
@@ -86,6 +95,19 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(update.parse_version("MacDbgAgent 0.2.0 build 1a2b3c4d PPC OpenTransport"),
                          ("0.2.0", "1a2b3c4d"))
         self.assertEqual(update.parse_version("MacDbgAgent 0.1.0 PPC OpenTransport"), ("0.1.0", None))
+
+    def test_installed_copy_skips_agent_update(self):
+        # a non-editable install has no agent sources: no build attempt, a note instead
+        self.assertTrue(update.checkout_present())
+        with tempfile.TemporaryDirectory() as empty, mock.patch.object(update, "REPO", empty):
+            self.assertFalse(update.checkout_present())
+            from macdbg import ops_projects
+            with mock.patch.object(update, "build_agent") as build:
+                out = ops_projects.ensure_agent_current({"id": "m", "agent": {}})
+            self.assertIn("no macdbg checkout", out["skipped"])
+            build.assert_not_called()
+            with self.assertRaises(ops.OpError):
+                ops.OPS["framework_update"].func()
 
     def test_tools_registered(self):
         for name in ("projects", "project_add", "project_select", "project_run", "project_logs",

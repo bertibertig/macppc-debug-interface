@@ -51,6 +51,11 @@ pip install -e .          # stellt den Befehl `macdbg` bereit (optional)
 tools/macdbg-setup        # Prüfung, Agent-Build, dann die TUI
 ```
 
+Nur editierbar installieren (`pip install -e .` bzw.
+`pipx install -e .`): macdbg braucht die Agent-Quellen und `tools/` des
+Checkouts, um den Agent auf den Macs aktuell zu halten. Eine Kopie
+(`pipx install .`) überspringt das Agent-Update mit einem Hinweis
+(oder `MACDBG_REPO` auf den Checkout setzen).
 Ohne Installation geht alles auch als `python3 -m macdbg …` im Repo-Ordner.
 **TUI öffnen:** `macdbg tui` (bzw. `python3 -m macdbg tui`).
 
@@ -119,7 +124,9 @@ LaunchAPPL -e tcp --tcp-address <Mac> S4PPC.bin   # unveränderter Retro68-Clien
 Ohne `--project` gilt das Projekt, dessen Repo das Arbeitsverzeichnis
 enthält, sonst die letzte Auswahl. Kein Kopieren von LaunchAPPLServer in
 Spielordner mehr. In der TUI: `l` Liste, `g` wählen, `a` anlegen/ändern,
-`r` starten, `b` Playtest-Kopie, `u` Framework-Update.
+`r` starten, `b` Playtest-Kopie, `u` Framework-Update. Projekt und Ziel
+werden dabei aus einer Liste gewählt (Pfeiltasten, Tippen springt zum
+Namen, Enter, Esc bricht ab; bei `a` legt „+ new“ ein neues Projekt an).
 
 Updates: Die Build-ID des Agents ist ein Hash seiner Quellen. Weicht der
 Agent auf einem Mac ab, ersetzen `project_select`/`project_run` ihn
@@ -205,8 +212,20 @@ RumpusFTP und LaunchAPPLServer.
 (Projektfeld `build_cmd`, sonst `cmake --build` des Build-Ordners) und
 kopiert App und Spieledaten in einen eigenen Ordner pro Port auf dem Mac —
 getrennt von `mac_dir`, in dem Autotests und `project_run` Logs und
-`options.cfg` umschreiben. Ordner: Feld `playtest_dir`, sonst
-`/<Volume von mac_dir>/Playtest/<Projektname>`. Spieledaten: das
+`options.cfg` umschreiben. Ordner (erster Treffer): Projektfeld
+`playtest_dirs[Ziel]`; auf dem eigenen Ziel des Projekts Feld
+`playtest_dir`; `<playtest_root des Ziels>/<Projektname>`; auf dem eigenen
+Ziel `/<Volume von mac_dir>/Playtest/<Projektname>`; sonst
+`/<root des Ziels>/<Projektname>`. **Playtest-Ordner pro Mac:** beim
+Anlegen eines Ziels mit Agent fragt die TUI den Agent nach dem
+Startvolume (das erste in `SITE INFO`) und bietet
+`/<Startvolume>/Playtests` an (Unterordner änderbar, leer = oberste Ebene,
+Esc = keiner); gespeichert als Zielfeld `playtest_root`. Ohne TUI:
+`macdbg target_playtest_root --target <id>` (oder `--folder` für einen
+eigenen Pfad). Auf einen anderen Mac: `--target <id>` (die TUI fragt nach
+dem Ziel, vorbelegt mit dem markierten Rechner, und nach dem Ordner dort;
+eine Abweichung wird per Projekt in `playtest_dirs` gemerkt, ebenso
+`--folder`). Spieledaten: das
 Build-Bundle (Feld `data` relativ zum Build-Ordner, sonst `<app> Bundle`
 neben dem Build) über dem Original-Spieleordner (Feld `game_dir`, steht nur
 lokal in `targets.json`, nie im Repo). Kopiert wird nur, was die Liste des
@@ -248,6 +267,8 @@ macdbg project_playtest --project s4 --launch true
 macdbg project_edit --name s4 --game-dir ~/Coding/Siedler4-PPC/game_files \
     --playtest-keep Config/GameSettings.cfg
 macdbg playtest_check --project s4      # Daten laut Liste vollständig?
+macdbg target_playtest_root --target iMacG3          # /<Startvolume>/Playtests
+macdbg project_playtest --project s4 --target iMacG3
 ```
 
 **Autostart:** `macdbg project_autostart` lässt den Agent die Projekt-App
