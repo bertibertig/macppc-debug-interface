@@ -335,6 +335,13 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU mit Agent (Ports 12121, 2122-21
 python3 -m unittest discover tests
 ```
 
+Stand 0.3.6 (2026-12-02): 50 Host-Unit-Tests grün. In QEMU geprüft:
+Playtest-Kopie eines Projekts auf ein anderes Ziel als sein eigenes,
+Startvolume vom Agent erkannt (`/<Startvolume>/Playtests`), zweiter Lauf
+nur die App, `--folder` pro Ziel gemerkt, Start aus dem Ordner; Agent-
+Prüfung läuft mit editierbarer Installation wieder. TUI: Projekt- und
+Zielliste im Pseudo-Terminal. Noch nicht auf echter Hardware.
+
 Stand 0.3.5 (2026-12-02): 44 Host-Unit-Tests grün. In QEMU geprüft:
 Fortschritt `[x/y]` und `progress`, Platzprüfung gegen `SITE INFO`,
 zweiter Lauf kopiert dank `Playtest-Data.txt` nur die App, `full`
