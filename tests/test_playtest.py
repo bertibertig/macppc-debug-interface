@@ -17,6 +17,7 @@ class FakeAgent:
         self.files = {}   # path -> (bytes, fork)
         self.dirs = set()
         self.sites = []
+        self.info = ""  # SITE INFO reply (volume lines)
 
     def list(self, remote):
         if remote not in self.dirs:
@@ -33,15 +34,25 @@ class FakeAgent:
         for i in range(1, len(parts) + 1):
             self.dirs.add("/" + "/".join(parts[:i]))
 
-    def put(self, data, remote, fork="DATA"):
+    def put(self, data, remote, fork="DATA", callback=None):
         if isinstance(data, str):
             with open(data, "rb") as handle:
                 data = handle.read()
         self.files[remote] = (data, fork)
+        if callback:
+            callback(len(data))
         return len(data)
+
+    def get(self, remote):
+        if remote not in self.files:
+            import ftplib
+            raise ftplib.error_perm("550 not found")
+        return self.files[remote][0]
 
     def site(self, command):
         self.sites.append(command)
+        if command == "INFO":
+            return self.info
         if command == "PS":
             return ""
         if command.startswith("LAUNCH"):
@@ -106,7 +117,14 @@ class PlaytestTest(unittest.TestCase):
         self.assertEqual(out["data"]["uploaded"], 3)
         self.assertEqual(out["data"]["hfs_short_names"], 1)
 
-        # second run: unchanged files skipped, kept settings not overwritten
+        self.assertIn(ops_playtest.DATA_MARK, names)
+
+        # second run, data untouched: the marker says so, only the app is copied
+        out = ops_playtest.playtest_deploy(self.t, self.p, self.binary, build=False)
+        self.assertIn("only the app", out["data"])
+        self.assertTrue(out["data_state"]["current"])
+
+        # third run: unchanged files skipped, kept settings not overwritten
         with open(os.path.join(self.build, "Game Bundle/Game.set"), "wb") as handle:
             handle.write(b"changed!")
         out = ops_playtest.playtest_deploy(self.t, self.p, self.binary, build=False, launch=True)
@@ -114,6 +132,50 @@ class PlaytestTest(unittest.TestCase):
         self.assertEqual(out["data"]["unchanged"], 2)
         self.assertEqual(out["data"]["kept"], ["Game.set"])
         self.assertEqual(out["psn"], "0.1234")
+
+    def test_full_and_app_only(self):
+        ops_playtest.playtest_deploy(self.t, self.p, self.binary, build=False)
+        out = ops_playtest.playtest_deploy(self.t, self.p, self.binary, build=False, full=True)
+        self.assertEqual(out["data"]["unchanged"], 2)
+        out = ops_playtest.playtest_deploy(self.t, self.p, self.binary, build=False, data=False)
+        self.assertIn("only the app", out["data"])
+
+    def test_progress_meter(self):
+        seen = []
+
+        class Job:
+            def say(self, text):
+                seen.append(text)
+
+            def set_progress(self, **fields):
+                self.progress = {**getattr(self, "progress", {}), **fields}
+        job = Job()
+        out = ops_playtest.playtest_deploy(self.t, self.p, self.binary, build=False,
+                                           progress=job.say)
+        self.assertEqual(job.progress["files_done"], job.progress["files_total"])
+        self.assertEqual(job.progress["files_total"], out["data"]["uploaded"])
+        self.assertEqual(job.progress["bytes_done"], job.progress["bytes_total"])
+        self.assertTrue(any(line.startswith("[1/3] put ") for line in seen))
+
+    def test_space_check(self):
+        self.fake.info = "os=9.2.2\nvolume=HD size_mb=1000 free_mb=1\nvolume=Other size_mb=9 free_mb=9"
+        big = os.path.join(self.build, "Game Bundle/Data/big.dat")
+        with open(big, "wb") as handle:
+            handle.truncate(3 * 1048576)
+        with self.assertRaises(ops.OpError) as caught:
+            ops_playtest.playtest_deploy(self.t, self.p, self.binary, build=False)
+        self.assertIn("not enough space", str(caught.exception))
+        self.assertEqual(self.fake.files, {})  # nothing copied
+        out = ops_playtest.playtest_deploy(self.t, self.p, self.binary, build=False, force=True)
+        self.assertIn("force", out["space"]["note"])
+        # volume above 2 GB: the Mac reports at most 2 GB, so only a note
+        self.fake.files.clear()
+        self.fake.info = "volume=hd size_mb=2047 free_mb=1"
+        out = ops_playtest.playtest_deploy(self.t, self.p, self.binary, build=False)
+        self.assertIn("2 GB", out["space"]["note"])
+        self.fake.info = "volume=HD size_mb=1000 free_mb=500"
+        out = ops_playtest.playtest_deploy(self.t, self.p, self.binary, build=False, full=True)
+        self.assertTrue(out["space"]["enough"])
 
     def test_patterns(self):
         pats = ["Data/", "Game.set", "!Data/*.cfg  # not needed", "# comment"]

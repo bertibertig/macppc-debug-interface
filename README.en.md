@@ -225,6 +225,22 @@ the Mac. `Playtest-Build.txt` in the folder names commit and date. Options:
 (start it afterwards), `--dry-run true`. Runs as a background job; in the
 TUI key `b`.
 
+Since 0.3.5: macdbg recognises **data already copied** by
+`Playtest-Data.txt` in the playtest folder (fingerprint of path, size and
+date of the selected data, written after every complete copy). While it
+still matches, the job copies only the app; TUI and CLI ask first ("only
+update the app?", or with changed data "copy the changes too?").
+`--full true` compares every file anyway (say, after data was deleted on
+the Mac), `playtest_check --mac true` shows the state. **Free space:**
+before copying, the job compares what is to copy (new files whole,
+replaced ones by their growth, plus the app; margin 5 % + 2 MB) with the
+volume's free space from `SITE INFO` and stops before anything is copied;
+`--force true` copies anyway. Mac OS 9 reports volumes above 2 GB as at
+most 2 GB through that call, so there it is only a note. **Progress:**
+each file as `[x/y]` with MB of MB in the log, `job_status` returns
+`progress` (files and bytes done/total, current file, after every 32 KB
+block), TUI and CLI show a progress bar.
+
 ```bash
 macdbg project_playtest --project s4 --launch true
 macdbg project_edit --name s4 --game-dir ~/Coding/Siedler4-PPC/game_files \
@@ -295,6 +311,12 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU with the agent (ports 12121, 21
 ```bash
 python3 -m unittest discover tests
 ```
+
+Status 0.3.5 (2026-12-02): 44 host unit tests pass. Checked in QEMU:
+`[x/y]` progress and `progress`, the space check against `SITE INFO`, a
+second run copies only the app thanks to `Playtest-Data.txt`, `full`
+compares everything, changed data is copied file by file. TUI: the action
+list now always fits (DETAILS shrinks, the target list scrolls).
 
 Status 0.3.4 (2026-12-01): 41 host unit tests pass. The five ports' data
 lists checked against the real data (all complete), a dry run of

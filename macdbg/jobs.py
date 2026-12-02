@@ -23,12 +23,18 @@ class Job:
         self.error: str | None = None
         self.log: list[str] = []
         self.said = 0  # lines ever logged (the log keeps the last 200)
+        self.progress: dict | None = None  # x/y meter of a long copy (set_progress)
         self.thread = threading.Thread(target=self._run, args=(func, args, kwargs), daemon=True)
 
     def say(self, message: str):
         self.log.append(f"{time.strftime('%H:%M:%S')} {message}")
         self.said += 1
         del self.log[:-200]
+
+    def set_progress(self, **fields):
+        """Counters of a long run (files/bytes done and total, current file);
+        shown by job_status and the TUI's status line."""
+        self.progress = {**(self.progress or {}), **fields}
 
     def _run(self, func, args, kwargs):
         try:
@@ -49,7 +55,7 @@ class Job:
         end = self.finished or time.time()
         return {"id": self.id, "kind": self.kind, "target": self.target, "state": self.state,
                 "seconds": round(end - self.started, 1), "result": self.result,
-                "error": self.error, "log": self.log[-20:]}
+                "error": self.error, "progress": self.progress, "log": self.log[-20:]}
 
 
 def start(kind: str, target: str, func, *args, **kwargs) -> Job:

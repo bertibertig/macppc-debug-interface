@@ -181,14 +181,15 @@ class MacFTP:
             if fork != "DATA":
                 self.fork_mode("DATA")
 
-    def put(self, data: bytes | str, remote: str, fork: str = "DATA", append: bool = False) -> int:
-        """Uploads bytes or a local file path."""
+    def put(self, data: bytes | str, remote: str, fork: str = "DATA", append: bool = False,
+            callback=None) -> int:
+        """Uploads bytes or a local file path; callback(bytes) after each block."""
         self.fork_mode(fork)
         try:
             source = io.BytesIO(data) if isinstance(data, bytes) else open(data, "rb")
             with source:
                 self.ftp.storbinary(f"{'APPE' if append else 'STOR'} {self.path(remote)}", source,
-                                    blocksize=32768)
+                                    blocksize=32768, callback=callback and (lambda b: callback(len(b))))
                 return source.tell()
         finally:
             if fork != "DATA":

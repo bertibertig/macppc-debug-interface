@@ -226,6 +226,23 @@ und Datum. Optionen: `--build false` (nur kopieren), `--data false` (nur
 die App), `--launch true` (danach starten), `--dry-run true`. Läuft als
 Hintergrund-Job; in der TUI Taste `b`.
 
+Ab 0.3.5: **Schon kopierte Daten** erkennt macdbg an `Playtest-Data.txt`
+im Playtest-Ordner (Fingerabdruck von Pfad, Größe und Datum der gewählten
+Daten, nach jeder vollständigen Kopie geschrieben). Passt er noch, kopiert
+der Job nur die App; TUI und CLI fragen vorher („nur die App
+aktualisieren?“ bzw. bei geänderten Daten „Änderungen mitkopieren?“).
+`--full true` vergleicht trotzdem jede Datei (etwa wenn auf dem Mac Daten
+gelöscht wurden), `playtest_check --mac true` zeigt den Stand. **Freier
+Platz:** Vor dem Kopieren vergleicht der Job, was zu kopieren ist (neue
+Dateien ganz, ersetzte um ihren Zuwachs, plus App; Zuschlag 5 % + 2 MB),
+mit dem freien Platz des Volumes laut `SITE INFO` und bricht ab, bevor
+etwas kopiert wird; `--force true` kopiert trotzdem. Volumes über 2 GB
+meldet Mac OS 9 über diese Abfrage höchstens mit 2 GB, dort gibt es nur
+einen Hinweis. **Fortschritt:** jede Datei als `[x/y]` mit MB von MB im
+Log, `job_status` liefert `progress` (Dateien und Bytes fertig/gesamt,
+aktuelle Datei, nach jedem 32-KB-Block), TUI und CLI zeigen einen
+Fortschrittsbalken.
+
 ```bash
 macdbg project_playtest --project s4 --launch true
 macdbg project_edit --name s4 --game-dir ~/Coding/Siedler4-PPC/game_files \
@@ -296,6 +313,12 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU mit Agent (Ports 12121, 2122-21
 ```bash
 python3 -m unittest discover tests
 ```
+
+Stand 0.3.5 (2026-12-02): 44 Host-Unit-Tests grün. In QEMU geprüft:
+Fortschritt `[x/y]` und `progress`, Platzprüfung gegen `SITE INFO`,
+zweiter Lauf kopiert dank `Playtest-Data.txt` nur die App, `full`
+vergleicht alles, geänderte Daten werden einzeln nachkopiert. TUI:
+Aktionsliste passt jetzt immer (DETAILS kürzt sich, Zielliste scrollt).
 
 Stand 0.3.4 (2026-12-01): 41 Host-Unit-Tests grün. Datenlisten der fünf
 Ports gegen die echten Daten geprüft (alle vollständig), Probelauf von

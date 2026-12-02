@@ -47,6 +47,7 @@ class TUI:
         self.state: dict[str, dict] = {}
         self.selected = 0
         self.busy = ""
+        self.job = None  # background job whose progress the footer shows
         self.watch = False
         self.reload()
         curses.curs_set(0)
@@ -118,7 +119,12 @@ class TUI:
 
         left = 38
         s.addstr(2, 1, "TARGETS", curses.A_BOLD)
-        for row, name in enumerate(self.names[:12]):
+        action_rows = (len(ACTIONS) + 1) // 2
+        # target rows: at most 12 and never so many that ACTIONS loses rows;
+        # the list scrolls to keep the selected target visible
+        shown = max(1, min(len(self.names), 12, (height - 2) - 4 - 1 - action_rows))
+        first = min(max(0, self.selected - shown + 1), max(0, len(self.names) - shown))
+        for row, name in enumerate(self.names[first:first + shown]):
             t = self.targets[name]
             st = self.state.get(name, {})
             mark, colour = "?", 3
@@ -126,12 +132,14 @@ class TUI:
                 up = st.get("agent", {}).get("open") or st.get("launchappl", {}).get("open") \
                     or st.get("ftp", {}).get("open") or st.get("ssh", {}).get("open")
                 mark, colour = ("●", 1) if up else (("◐", 3) if st.get("ping") else ("○", 2))
-            attr = curses.color_pair(7) if row == self.selected else 0
+            attr = curses.color_pair(7) if first + row == self.selected else 0
             label = f" {name[:18]:<18} {('OS ' + t.get('os', ''))[:12]:<12}"
             s.addstr(3 + row, 1, mark, curses.color_pair(colour))
             s.addstr(3 + row, 2, label[:left - 3], attr)
-        top = 4 + min(len(self.names), 12)
-        if self.current:
+        top = 4 + shown
+        # ACTIONS must always fit: DETAILS gets only the rows left above it
+        room = (height - 2) - top - 1 - action_rows  # rows for DETAILS incl. header and gap
+        if self.current and room >= 2:
             t = self.targets[self.current]
             st = self.state.get(self.current, {})
             s.addstr(top, 1, "DETAILS", curses.A_BOLD)
@@ -146,11 +154,13 @@ class TUI:
                 lines.append(f"ping   {'ok' if st.get('ping') else 'no answer'}")
                 if st.get("agent", {}).get("version"):
                     lines.append(st["agent"]["version"][:left - 3])
-            for offset, line in enumerate(lines[:8]):
+            gap = 1 if room >= 2 + min(len(lines), 8) else 0
+            lines = lines[:min(8, room - 1 - gap)]
+            for offset, line in enumerate(lines):
                 colour = 1 if line.endswith("open") or line.endswith(" ok") else \
                     2 if line.endswith("closed") or line.endswith("no answer") else 0
                 s.addstr(top + 1 + offset, 2, line[:left - 3], curses.color_pair(colour))
-            top += 2 + len(lines[:8])
+            top += 1 + gap + len(lines)
         s.addstr(top, 1, "ACTIONS", curses.A_BOLD)
         for row, (key, label, _) in enumerate(ACTIONS):
             y = top + 1 + row // 2
@@ -168,8 +178,31 @@ class TUI:
         for row, (line, colour) in enumerate(visible):
             s.addstr(3 + row, left + 2, line[:width - left - 3], curses.color_pair(colour))
         footer = " ↑↓ target  keys: action  q quit "
-        s.addstr(height - 1, 0, footer.ljust(width - 1), curses.color_pair(8))
+        bar = self.progress_bar(width - len(footer) - 2)
+        if bar:
+            footer = f" {bar}"
+        s.addstr(height - 1, 0, footer.ljust(width - 1)[:width - 1], curses.color_pair(8))
         s.refresh()
+
+    def progress_bar(self, room: int) -> str:
+        """'copy 12/340 files  45.1/800.0 MB [#####-----] 6% current-file'
+        of the running job, or '' without one."""
+        job = self.job
+        prog = job and job.finished is None and job.progress
+        if not prog or not prog.get("files_total") and not prog.get("current"):
+            return ""
+        total = prog.get("bytes_total") or 0
+        done = min(prog.get("bytes_done") or 0, total)
+        share = done / total if total else 1.0
+        head = (f"{self.busy or job.kind} {prog.get('files_done', 0)}/{prog.get('files_total', 0)} "
+                f"files  {done / 1048576:.1f}/{total / 1048576:.1f} MB ")
+        cells = 20
+        fill = int(share * cells)
+        text = f"{head}[{'#' * fill}{'-' * (cells - fill)}] {int(share * 100)}%"
+        current = prog.get("current") or ""
+        if current and len(text) + 2 < room:
+            text += "  " + current[-(room - len(text) - 2):]
+        return text
 
     # ----------------------------------------------------------------- input
     def prompt(self, question: str, default: str = "") -> str | None:
@@ -416,8 +449,30 @@ class TUI:
             self.say(str(error), 2)
             return
         binary = p.get("build") or ""
-        game_dir = None
-        if not p.get("game_dir"):
+        data, full = True, False
+        try:
+            self.say(f"{project}: looking at {folder} on the Mac ...", 3)
+            state = ops_playtest.peek(project)
+        except Exception as error:  # no connection: decide during the copy
+            self.say(f"{project}: cannot look on the Mac ({error})", 3)
+            state = {"copied": False}
+        if state.get("current"):
+            answer = self.prompt(f"game data already on the Mac (copy of {state['copied_at']}, "
+                                 f"unchanged) - only update the app? (y/n)", "y")
+            if answer is None:
+                return
+            data = full = answer[:1].lower() == "n"  # n: compare every data file
+        elif state.get("copied"):
+            answer = self.prompt(f"game data on the Mac (copy of {state['copied_at']}) differs "
+                                 f"from the local data - copy the changes too? (y = data + app, "
+                                 f"n = only the app)", "y")
+            if answer is None:
+                return
+            data = answer[:1].lower() != "n"
+        else:
+            self.say(f"{project}: no game data in {folder} yet - full copy", 3)
+        force = False
+        if data and not p.get("game_dir"):
             self.say(f"{project}: no original game folder registered (stored locally only)", 3)
             game_dir = self.prompt("original game folder (empty: skip)", "")
             if game_dir is None:
@@ -429,18 +484,20 @@ class TUI:
                 except ops.OpError as error:
                     self.say(str(error), 2)
                     return
-        check = ops_playtest.check_data(p, binary)
-        force = False
-        if not check["complete"]:
-            self.say(ops_playtest.describe_check(p, check), 2)
-            answer = self.prompt("game data incomplete - force start anyway? (y/n)", "n")
-            if not answer or answer[:1].lower() not in ("y", "j"):
-                self.say("cancelled", 3)
-                return
-            force = True
+        if data:
+            check = ops_playtest.check_data(p, binary)
+            if not check["complete"]:
+                self.say(ops_playtest.describe_check(p, check), 2)
+                answer = self.prompt("game data incomplete - force start anyway? (y/n)", "n")
+                if not answer or answer[:1].lower() not in ("y", "j"):
+                    self.say("cancelled", 3)
+                    return
+                force = True
+            else:
+                self.say(f"{project}: game data complete ({check['files']} files, "
+                         f"{check['bytes'] // 1048576} MB, list {check['list'] or 'none'})", 1)
         else:
-            self.say(f"{project}: game data complete ({check['files']} files, "
-                     f"{check['bytes'] // 1048576} MB, list {check['list'] or 'none'})", 1)
+            self.say(f"{project}: only the app will be copied", 1)
         build = self.prompt("compile first? (y/n)", "y")
         if build is None:
             return
@@ -450,10 +507,12 @@ class TUI:
 
         def playtest():
             out = ops.OPS["project_playtest"].func(project=project, build=build[:1].lower() != "n",
-                                                   launch=launch[:1].lower() == "y", force=force)
+                                                   launch=launch[:1].lower() == "y", force=force,
+                                                   data=data, full=full)
             job, seen = out["job"], 0
             from . import jobs
             handle = jobs.get(job["id"])
+            self.job = handle
             while True:
                 alive = handle.thread.is_alive()
                 new = min(handle.said - seen, len(handle.log))
@@ -466,9 +525,13 @@ class TUI:
             result = handle.as_dict()
             if result["state"] == "done":
                 r = result["result"]
-                data = r.get("data")
-                summary = (f"{data['uploaded']} files ({data['bytes'] // 1024} KB) copied, "
-                           f"{data['unchanged']} unchanged" if isinstance(data, dict) else str(data or "-"))
+                copied = r.get("data")
+                summary = (f"{copied['uploaded']} files ({copied['bytes'] // 1048576} MB) copied, "
+                           f"{copied['unchanged']} unchanged" if isinstance(copied, dict)
+                           else str(copied or "-"))
+                space = r.get("space") or {}
+                if space.get("free_mb") is not None:
+                    summary += f"; {space['volume']} had {space['free_mb']} MB free"
                 self.say(f"{project}: playtest copy in {r['folder']}: {summary}", 1)
                 self.say("  " + r["build_info"].replace("\n", " | "), 1)
             else:

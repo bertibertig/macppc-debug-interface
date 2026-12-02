@@ -65,12 +65,40 @@ def show(result, as_json: bool):
         print(result)
 
 
+def _progress_line(prog: dict) -> str:
+    total = prog.get("bytes_total") or 0
+    done = min(prog.get("bytes_done") or 0, total)
+    share = done / total if total else 1.0
+    fill = int(share * 20)
+    return (f"{prog.get('files_done', 0)}/{prog.get('files_total', 0)} files  "
+            f"{done / 1048576:.1f}/{total / 1048576:.1f} MB [{'#' * fill}{'-' * (20 - fill)}] "
+            f"{int(share * 100)}%  {(prog.get('current') or '')[-40:]}")
+
+
 def _call_interactive(name, spec, kwargs):
-    """Runs the op; for project_playtest on a terminal, asks for a missing
-    game folder and whether to start without complete game data."""
+    """Runs the op; for project_playtest on a terminal, looks whether the game
+    data is already on the Mac (then only the app is copied, or it asks when
+    it changed), asks for a missing game folder and whether to start without
+    complete game data."""
     if name != "project_playtest" or not sys.stdin.isatty():
         return spec.func(**kwargs)
-    from .ops_playtest import GameDataMissing
+    from .ops_playtest import GameDataMissing, peek
+    if kwargs.get("data", True) and not kwargs.get("full") and not kwargs.get("dry_run"):
+        try:
+            state = peek(kwargs.get("project"), kwargs.get("target"), kwargs.get("binary"))
+        except Exception as error:  # no connection: the job decides
+            print(f"cannot look on the Mac: {error}", file=sys.stderr)
+            state = {}
+        if state.get("current"):
+            print(f"game data already in {state['folder']} (copy of {state['copied_at']}, "
+                  "unchanged): only the app is copied (--full true compares every file)",
+                  file=sys.stderr)
+            kwargs["data"] = False
+        elif state.get("copied"):
+            if input(f"game data in {state['folder']} (copy of {state['copied_at']}) differs "
+                     "from the local data - copy the changes too? [Y/n] ").strip().lower() \
+                    in ("n", "no", "nein"):
+                kwargs["data"] = False
     asked = False
     while True:
         try:
@@ -123,12 +151,24 @@ def main(argv=None) -> int:
                 from . import jobs
                 print(f"{job['id']} running (Ctrl-C detaches and may abort it)", file=sys.stderr)
                 handle = jobs.get(job["id"])
-                shown = 0
-                while handle.state == "running":
-                    handle.thread.join(1.0)
-                    for line in handle.log[shown:]:
+                seen, live = 0, sys.stderr.isatty()
+                while True:
+                    running = handle.state == "running"
+                    new = min(handle.said - seen, len(handle.log))
+                    seen = handle.said
+                    lines = handle.log[len(handle.log) - new:] if new else []
+                    if lines and live:
+                        print("\r\x1b[K", end="", file=sys.stderr)
+                    for line in lines:
                         print(line, file=sys.stderr)
-                    shown = len(handle.log)
+                    if live and running and handle.progress:
+                        print("\r\x1b[K" + _progress_line(handle.progress), end="",
+                              file=sys.stderr, flush=True)
+                    if not running:
+                        if live and handle.progress:
+                            print("\r\x1b[K", end="", file=sys.stderr)
+                        break
+                    handle.thread.join(1.0)
                 result = {**result, "job": handle.as_dict()} if "job" in result else handle.as_dict()
         show(result, args.json)
         return 0

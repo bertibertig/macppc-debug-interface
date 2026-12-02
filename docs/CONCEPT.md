@@ -213,7 +213,12 @@ Ein Port ist ein **Projekt** im selben `targets.json`:
   wie in den Ports, `Playtest-Build.txt` mit Commit. Hintergrund-Job.
   Daten: Bundle über `game_dir` (Original-Spieleordner, nur lokal), gefiltert
   durch `macdbg-playtest.txt` des Ports; `playtest_check` prüft, ob jede
-  Zeile Dateien findet, sonst Rückfrage bzw. `force`.
+  Zeile Dateien findet, sonst Rückfrage bzw. `force`. Ab 0.3.5: erst die
+  Ordner auf dem Mac auflisten (Plan: senden / gleich / behalten), dann
+  Platz prüfen (`SITE INFO` `free_mb`, Zuschlag 5 % + 2 MB, Abbruch vor
+  der ersten Datei), dann senden mit Fortschritt (`Job.set_progress`,
+  `progress` in `job_status`). `Playtest-Data.txt` (Fingerabdruck der
+  Daten) lässt Folgeläufe nur die App kopieren; `full` vergleicht alles.
 - `project_status`, `project_logs`, `project_add/edit/remove`, `projects`.
 
 ### 2.3b Selbst-Update (ab 0.2)
