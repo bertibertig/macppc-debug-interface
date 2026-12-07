@@ -11,7 +11,7 @@ Support for **Mac OS X up to 10.4** is a goal (see "Supported systems").
 
 | System | Status | Via |
 |---|---|---|
-| Mac OS 9.2.2 (PowerPC) | **supported** — fully tested in QEMU; on a PowerBook G3 (Lombard) files, processes, screenshots, clock, agent update and autostart after a restart were checked | MacDbgAgent |
+| Mac OS 9.2.2 (PowerPC) | **supported** — fully tested in QEMU; on a PowerBook G3 (Lombard) files, processes, screenshots, clock, agent update and autostart after a restart were checked, on a Power Mac G4 Sawtooth and an iBook G3 (750FX) files and agent update | MacDbgAgent |
 | Mac OS 8.6 – 9.2.1 (PowerPC) | should work (same APIs, Open Transport required), **not tested** | MacDbgAgent |
 | Mac OS X 10.0 – 10.4 (PowerPC) | **not supported yet — a goal.** An ssh backend (shell, processes, files, screenshots, crash logs) exists but has never been tested against a real OS X. Agent features (debug library, input, recording, profiler) are not available there. | ssh (planned: Carbon build of the agent) |
 | Classic environment under OS X ≤ 10.4 | not tested | MacDbgAgent |
@@ -30,7 +30,7 @@ library, input and screenshots also work natively on OS X.
 |---|---|
 | `macdbg/` | Host tool (Python ≥ 3.10, no dependencies): CLI, MCP server, TUI, native Retro68 LaunchAPPL protocol, FTP client, its own host FTP server, ssh for OS X, run records + commits |
 | `agent/` | **MacDbgAgent** (C, Retro68, PowerPC, Open Transport): its own FTP server for Classic Mac OS with `SITE` extensions for processes, screenshots, mouse/keyboard, system info, self-update, plus a LaunchAPPL-compatible listener (port 1984) that puts apps into the selected project's folder |
-| `dist/MacDbgAgent-0.3.1.bin` | The package for the Mac (MacBinary II) |
+| `dist/MacDbgAgent-0.3.7.bin` | The package for the Mac (MacBinary II) |
 | `tools/macdbg-setup` | Host setup: checks prerequisites, builds the agent, opens the TUI |
 | `docs/CONCEPT.en.md` | Concept, architecture, roadmap ([Deutsch](docs/CONCEPT.md)) |
 | `docs/PROTOCOL.en.md` | Agent protocol (FTP + SITE), LaunchAPPL protocol, image format ([Deutsch](docs/PROTOCOL.md)) |
@@ -69,7 +69,7 @@ FTP server (port 2121), and with its LaunchAPPL listener (port 1984) it also
 replaces LaunchAPPLServer. RumpusFTP/LaunchAPPLServer are only needed for
 the very first transfer (or not at all, via floppy/CD).
 
-1. Get `dist/MacDbgAgent-0.3.1.bin` onto the Mac — one of these ways:
+1. Get `dist/MacDbgAgent-0.3.7.bin` onto the Mac — one of these ways:
    - via a running LaunchAPPLServer: `macdbg agent_deploy --method launchappl`
      (starts the agent directly; LaunchAPPL stays busy while it runs),
    - via RumpusFTP/another FTP server: `macdbg agent_deploy --method ftp`,
@@ -331,6 +331,11 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU with the agent (ports 12121, 21
 ```bash
 python3 -m unittest discover tests
 ```
+
+Status 0.3.7 (2026-12-07): 50 host unit tests pass. Checked on real
+hardware: Power Mac G4 Sawtooth and iBook G3 700 MHz (750FX) with
+`status`, `sysinfo`, file listing, download and agent update 0.3.1 → 0.3.7,
+on the iBook with a (locked) CD inserted.
 
 Status 0.3.6 (2026-12-02): 50 host unit tests pass. Checked in QEMU: a
 playtest copy of a project to a target other than its own, startup volume

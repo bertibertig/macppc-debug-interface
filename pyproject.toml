@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "macdbg"
-version = "0.3.6"
+version = "0.3.7"
 description = "Test, debug, control and transfer files to PowerPC Macs (Mac OS 8.6-9.2.2, OS X 10.0-10.4) via MacDbgAgent, LaunchAPPL, FTP and ssh; CLI + MCP server"
 requires-python = ">=3.10"
 dependencies = []
