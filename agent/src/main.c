@@ -17,6 +17,8 @@
 #include <Script.h>
 #include <CodeFragments.h>
 #include <Power.h>
+#include <Gestalt.h>
+#include <MacMemory.h>
 
 Prefs gPrefs = {.port = 2121, .pasvLow = 2122, .pasvHigh = 2129, .idleSleep = 30, .launchapplPort = 1984,
                 .autostartDelay = 10, .keepAwake = 1};
@@ -276,17 +278,70 @@ static void HandleEvent(EventRecord *ev)
     }
 }
 
+/* Sleep queue entry that refuses idle sleep (kSleepRequest; a sleep chosen in
+   the Special menu is a kSleepDemand and still happens). UpdateSystemActivity
+   alone did not stop Energy Saver on a Power Mac G4 Sawtooth (2026-12-07).
+   Record and handler live in the system heap as 68k code, installed once per
+   boot and found again through Gestalt 'MDks', so an agent that crashes or is
+   force-quit leaves no pointer into a freed application heap behind; the
+   agent only switches the flag at offset 12 (on while running with
+   keep_awake=1, off when it quits). */
+#define KEEP_AWAKE_GESTALT 'MDks'
+static Ptr gSleepBlock;
+
+static void SleepGuardSet(int on)
+{
+    static const unsigned short code[] = {
+        0x0C80, 0x0000, 0x0001, /* cmpi.l #kSleepRequest,d0 */
+        0x660A,                 /* bne.s  allow             */
+        0x4A68, 0x000C,         /* tst.w  12(a0)  enabled?  */
+        0x6704,                 /* beq.s  allow             */
+        0x7001,                 /* moveq  #1,d0   deny      */
+        0x4E75,                 /* rts                      */
+        0x7000,                 /* allow: moveq #0,d0       */
+        0x4E75,                 /* rts                      */
+    };
+    long resp;
+    if (!gSleepBlock) {
+        if (!on) return;
+        if (Gestalt(KEEP_AWAKE_GESTALT, &resp) == noErr && resp) {
+            gSleepBlock = (Ptr)resp;
+        } else {
+            if (Gestalt(gestaltPowerMgrAttr, &resp) != noErr || !(resp & (1L << gestaltPMgrExists))) {
+                LogLine("keep awake: no Power Manager, no sleep queue entry");
+                return;
+            }
+            Ptr block = NewPtrSysClear(16 + sizeof code);
+            if (!block) return;
+            BlockMove(code, block + 16, sizeof code); /* BlockMove flushes the code cache */
+            SleepQRecPtr rec = (SleepQRecPtr)block;
+            rec->sleepQType = sleepQType;
+            rec->sleepQProc = (SleepQUPP)(block + 16); /* plain 68k code, no routine descriptor */
+            *(short *)(block + 12) = 1;
+            SleepQInstall(rec);
+            if (NewGestaltValue(KEEP_AWAKE_GESTALT, (long)block) != noErr)
+                ReplaceGestaltValue(KEEP_AWAKE_GESTALT, (long)block);
+            gSleepBlock = block;
+            LogLine("keep awake: sleep queue entry installed");
+        }
+    }
+    *(short *)(gSleepBlock + 12) = on ? 1 : 0;
+}
+
 /* Keep the Mac out of system sleep while the agent runs, but let the display
-   sleep: UpdateSystemActivity(OverallAct) from PowerMgrLib (looked up at run
-   time; not on every Mac), else IdleUpdate, which can also delay the display
-   dimming. Every 30 s, well below the shortest Energy Saver sleep time. */
+   sleep: the sleep queue entry above, plus UpdateSystemActivity(OverallAct)
+   from PowerMgrLib (looked up at run time; not on every Mac), else
+   IdleUpdate, which can also delay the display dimming. Every 30 s, well
+   below the shortest Energy Saver sleep time. */
 static void KeepAwakeIdle(void)
 {
     typedef OSErr (*UpdateSystemActivityFn)(UInt8 activity);
     static int loaded;
     static UpdateSystemActivityFn update;
     static unsigned long next;
-    if (!gPrefs.keepAwake || TickCount() < next) return;
+    if (TickCount() < next) return;
+    SleepGuardSet(gPrefs.keepAwake); /* follows SITE PREF keep_awake at once-ish */
+    if (!gPrefs.keepAwake) return;
     next = TickCount() + 30 * 60;
     if (!loaded) {
         CFragConnectionID conn;
@@ -451,6 +506,7 @@ int main(void)
             gLastDraw = TickCount();
         }
     }
+    SleepGuardSet(0);
     SiteShutdown();
     DbgShutdown();
     LaunchShutdown();
