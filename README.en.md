@@ -30,7 +30,7 @@ library, input and screenshots also work natively on OS X.
 |---|---|
 | `macdbg/` | Host tool (Python ≥ 3.10, no dependencies): CLI, MCP server, TUI, native Retro68 LaunchAPPL protocol, FTP client, its own host FTP server, ssh for OS X, run records + commits |
 | `agent/` | **MacDbgAgent** (C, Retro68, PowerPC, Open Transport): its own FTP server for Classic Mac OS with `SITE` extensions for processes, screenshots, mouse/keyboard, system info, self-update, plus a LaunchAPPL-compatible listener (port 1984) that puts apps into the selected project's folder |
-| `dist/MacDbgAgent-0.3.7.bin` | The package for the Mac (MacBinary II) |
+| `dist/MacDbgAgent-0.3.8.bin` | The package for the Mac (MacBinary II) |
 | `tools/macdbg-setup` | Host setup: checks prerequisites, builds the agent, opens the TUI |
 | `docs/CONCEPT.en.md` | Concept, architecture, roadmap ([Deutsch](docs/CONCEPT.md)) |
 | `docs/PROTOCOL.en.md` | Agent protocol (FTP + SITE), LaunchAPPL protocol, image format ([Deutsch](docs/PROTOCOL.md)) |
@@ -69,7 +69,7 @@ FTP server (port 2121), and with its LaunchAPPL listener (port 1984) it also
 replaces LaunchAPPLServer. RumpusFTP/LaunchAPPLServer are only needed for
 the very first transfer (or not at all, via floppy/CD).
 
-1. Get `dist/MacDbgAgent-0.3.7.bin` onto the Mac — one of these ways:
+1. Get `dist/MacDbgAgent-0.3.8.bin` onto the Mac — one of these ways:
    - via a running LaunchAPPLServer: `macdbg agent_deploy --method launchappl`
      (starts the agent directly; LaunchAPPL stays busy while it runs),
    - via RumpusFTP/another FTP server: `macdbg agent_deploy --method ftp`,
@@ -80,17 +80,25 @@ the very first transfer (or not at all, via floppy/CD).
    Mac. Updates replace it there in place.
    On first start it creates `MacDbgAgent Prefs` (port 2121, passive ports
    2122–2129, optional password).
+   From 0.3.8 the agent keeps the Mac awake while it runs (no system sleep
+   from the Energy Saver control panel); the display may still go off. To
+   turn it off: `macdbg site --command "PREF keep_awake 0"`.
 3. From then on `macdbg` keeps the agent up to date by itself (see
    "Projects and updates").
 4. For the LaunchAPPL listener, quit LaunchAPPLServer or remove it from
    Startup Items (both want port 1984).
 
-**The agent doesn't start by itself after booting?** Typical reason: at
-startup the Finder wants to mount server volumes (AFP) and waits for a
-password or the Keychain. These volumes are aliases (type `srvr`) in
-`System Folder/Servers` (`Systemordner/Server` on German systems); move them
-out of the System Folder and the Mac boots without asking. Double-clicking
-the alias still mounts the volume by hand.
+**The agent doesn't start by itself after booting?** Typical reason: the
+Finder mounts server volumes (AFP) before it opens the Startup Items and
+waits for a password or for the keychain confirmation ("The application
+'Finder' needs access …"). This also happens when the password is in the
+keychain: Mac OS 9 asks once per application, and the "allow without
+warning" checkbox only lasts until the next restart. The same goes for
+server aliases put straight into Startup Items. These volumes are aliases
+(type `srvr`) in `System Folder/Servers` (`Systemordner/Server` on German
+systems); move them out of the System Folder, best onto the desktop (the
+startup volume's `Desktop Folder`). The Mac then boots without asking, and
+double-clicking the alias mounts the volume when needed.
 
 OS X 10.x (not tested yet, see above): turn on "Remote Login" (sshd), add
 an `ssh` entry to the target (`"legacy": true` for the old algorithms of
@@ -127,8 +135,13 @@ are picked from a list (arrow keys, typing jumps to the name, Enter, Esc
 cancels; with `a`, "+ new" registers a new project).
 
 Updates: the agent's build id is a hash of its sources. If the agent on a
-Mac differs, `project_select`/`project_run` replace it automatically
-(`SITE UPDATE`, a few seconds). `macdbg framework_update` fetches new
+Mac differs, `status` (from 0.3.8, also the TUI's watch) and
+`project_select`/`project_run` replace it automatically (`SITE UPDATE`, a
+few seconds). An agent newer than the checkout is never set back to an
+older one. To turn it off: `macdbg auto_update --state off` (all Macs) or
+with `--target <id>` (that Mac only), back on with `--state on`; without
+`--state` it shows the setting. `MACDBG_AUTO_UPDATE=0` turns it off for one
+shell. `macdbg framework_update` fetches new
 commits (`git pull --ff-only`), tests, rebuilds the agent, rolls it out and
 restarts the MCP server on the new code. `framework_version` shows the
 state.
@@ -331,6 +344,11 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU with the agent (ports 12121, 21
 ```bash
 python3 -m unittest discover tests
 ```
+
+Status 0.3.8 (2026-12-07): 53 host unit tests pass. On the Power Mac G4
+and the iBook G3: autostart from Startup Items after a restart, the G4 60 min
+without sleep (`keep_awake`), on the iBook auto-update on `status`
+(0.3.7 → 0.3.8) and the `auto_update` switch off/on.
 
 Status 0.3.7 (2026-12-07): 50 host unit tests pass. Checked on real
 hardware: Power Mac G4 Sawtooth and iBook G3 700 MHz (750FX) with

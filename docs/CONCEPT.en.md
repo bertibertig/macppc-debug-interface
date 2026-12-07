@@ -238,10 +238,13 @@ A port is a **project** in the same `targets.json`:
   (`python3 -m macdbg.update hash`); `tools/build-agent.sh` compiles it in
   (`SITE VERSION` → `MacDbgAgent 0.2.0 build 67697ef2 …`) and stores it as
   `MacDbgAgent.build` next to the `.bin`.
-- `status` reports an outdated agent; `project_select` and
-  `project_run` replace it automatically (`SITE UPDATE`, ~3 s) as long as no
-  job is running on the target. Disable with `"auto_update": false` globally
-  or in a target's `agent` entry. `agent_update` forces it individually.
+- `status` (from 0.3.8), `project_select` and `project_run` replace an
+  outdated agent automatically (`SITE UPDATE`, ~3 s) as long as no job is
+  running on the target. An agent newer than `AGENT_VERSION` in the checkout
+  stays (no downgrade; `agent_update --force` forces it). To turn it off:
+  `auto_update --state off [--target id]` (writes `"auto_update": false`
+  globally or into the target's `agent` entry) or `MACDBG_AUTO_UPDATE=0`.
+  `agent_update` forces it individually.
 - `framework_update`: `git pull --ff-only` (only with an upstream and a clean
   tree) → unit tests (abort on failure, nothing is rolled out) → rebuild the
   agent → to all agent targets that differ (in a subprocess with the new host

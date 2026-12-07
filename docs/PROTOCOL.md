@@ -53,7 +53,7 @@ ABOR STAT HELP SITE`. Kein aktiver Modus (`PORT` → 502).
 | `SITE UPDATE pfad` | ersetzt den Agent durch die App unter `pfad` und startet sie (alte Kopie: `MacDbgAgent.old`) |
 | `SITE PROJECT` | aktuelles Projekt: `name= dir= app= launchappl_port=… <status>` |
 | `SITE PROJECT dir<TAB>app<TAB>name` | Projekt wählen (in `MacDbgAgent Prefs` gespeichert); `dir` = Agent-Pfad, `-` = Agent-Ordner |
-| `SITE PREF key wert` | eine Einstellung ändern und speichern: `pasv_low pasv_high password idle_sleep launchappl_port launchappl_takeover autostart autostart_delay autostart_path` |
+| `SITE PREF key wert` | eine Einstellung ändern und speichern: `pasv_low pasv_high password idle_sleep launchappl_port launchappl_takeover autostart autostart_delay autostart_path keep_awake` (`keep_awake 1`, Standard: Mac bleibt wach, solange der Agent läuft; der Bildschirm darf schlafen) |
 | `SITE AUTOSTART [ON [pfad]\|OFF\|NOW]` | `autostart=on\|off delay=s path=…` — App beim Hochfahren starten (Standard: Projekt-App), `NOW` startet sie sofort |
 | `SITE TIME [SET YYYY-MM-DD HH:MM:SS]` | `YYYY-MM-DD HH:MM:SS secs=N` — Uhr lesen/stellen (Ortszeit, 1904–2040, `SetDateTime`; umgeht die Jahresgrenze des Kontrollfelds) |
 | `SITE DBG …` | Debug-Bereich, siehe unten |

@@ -15,9 +15,11 @@
 #include <ToolUtils.h>
 #include <Windows.h>
 #include <Script.h>
+#include <CodeFragments.h>
+#include <Power.h>
 
 Prefs gPrefs = {.port = 2121, .pasvLow = 2122, .pasvHigh = 2129, .idleSleep = 30, .launchapplPort = 1984,
-                .autostartDelay = 10};
+                .autostartDelay = 10, .keepAwake = 1};
 int gQuit;
 short gDataVRef;
 long gDataDirID;
@@ -52,6 +54,7 @@ static void ParsePrefs(char *text)
             else if (!strcmp(line, "launchappl_takeover")) gPrefs.launchapplTakeover = atoi(v);
             else if (!strcmp(line, "autostart")) gPrefs.autostart = atoi(v);
             else if (!strcmp(line, "autostart_delay")) gPrefs.autostartDelay = atol(v);
+            else if (!strcmp(line, "keep_awake")) gPrefs.keepAwake = atoi(v);
             else if (!strcmp(line, "autostart_path")) snprintf(gPrefs.autostartPath, sizeof gPrefs.autostartPath, "%s", v);
             else if (!strcmp(line, "project_dir")) snprintf(gPrefs.projectDir, sizeof gPrefs.projectDir, "%s", v);
             else if (!strcmp(line, "project_app")) snprintf(gPrefs.projectApp, sizeof gPrefs.projectApp, "%s", v);
@@ -82,7 +85,7 @@ void SavePrefs(void)
 {
     FSSpec spec;
     short ref;
-    char text[1400];
+    char text[1600];
     snprintf(text, sizeof text,
              "# MacDbgAgent Prefs - one key=value per line\r"
              "port=%u\r"
@@ -91,6 +94,8 @@ void SavePrefs(void)
              "# empty password: no login check (trusted LAN only!)\r"
              "password=%s\r"
              "idle_sleep=%ld\r"
+             "# 1 = keep the Mac out of system sleep while the agent runs (the display may sleep)\r"
+             "keep_awake=%d\r"
              "# LaunchAPPL-compatible listener (Retro68 LaunchAPPL -e tcp), 0 = off\r"
              "launchappl_port=%u\r"
              "# 1 = quit a running LaunchAPPLServer that holds the port\r"
@@ -103,7 +108,7 @@ void SavePrefs(void)
              "project_name=%s\r"
              "project_dir=%s\r"
              "project_app=%s\r",
-             gPrefs.port, gPrefs.pasvLow, gPrefs.pasvHigh, gPrefs.password, gPrefs.idleSleep,
+             gPrefs.port, gPrefs.pasvLow, gPrefs.pasvHigh, gPrefs.password, gPrefs.idleSleep, gPrefs.keepAwake,
              gPrefs.launchapplPort, gPrefs.launchapplTakeover, gPrefs.autostart, gPrefs.autostartDelay,
              gPrefs.autostartPath, gPrefs.projectName, gPrefs.projectDir, gPrefs.projectApp);
     OSErr err = FSMakeFSSpec(gDataVRef, gDataDirID, "\pMacDbgAgent Prefs", &spec);
@@ -121,7 +126,7 @@ void SavePrefs(void)
 int SetPref(const char *key, const char *value)
 {
     static const char *keys[] = {"pasv_low", "pasv_high", "password", "idle_sleep", "launchappl_port",
-                                 "launchappl_takeover", "autostart", "autostart_delay", "autostart_path", NULL};
+                                 "launchappl_takeover", "autostart", "autostart_delay", "autostart_path", "keep_awake", NULL};
     char line[320];
     for (int i = 0; keys[i]; i++) {
         if (strcmp(keys[i], key)) continue;
@@ -271,6 +276,33 @@ static void HandleEvent(EventRecord *ev)
     }
 }
 
+/* Keep the Mac out of system sleep while the agent runs, but let the display
+   sleep: UpdateSystemActivity(OverallAct) from PowerMgrLib (looked up at run
+   time; not on every Mac), else IdleUpdate, which can also delay the display
+   dimming. Every 30 s, well below the shortest Energy Saver sleep time. */
+static void KeepAwakeIdle(void)
+{
+    typedef OSErr (*UpdateSystemActivityFn)(UInt8 activity);
+    static int loaded;
+    static UpdateSystemActivityFn update;
+    static unsigned long next;
+    if (!gPrefs.keepAwake || TickCount() < next) return;
+    next = TickCount() + 30 * 60;
+    if (!loaded) {
+        CFragConnectionID conn;
+        Ptr main;
+        Str255 errName;
+        CFragSymbolClass cls;
+        loaded = 1;
+        if (GetSharedLibrary("\pPowerMgrLib", kPowerPCCFragArch, kReferenceCFrag, &conn, &main, errName) ||
+            FindSymbol(conn, "\pUpdateSystemActivity", (Ptr *)&update, &cls))
+            update = NULL;
+        LogLine("keep awake: %s", update ? "UpdateSystemActivity" : "IdleUpdate");
+    }
+    if (update) update(OverallAct);
+    else IdleUpdate();
+}
+
 static long SleepTicks(void)
 {
     if (gTransferring || SiteBusy() || LaunchBusy() == 1 || DbgBusy()) return 0;
@@ -400,6 +432,7 @@ int main(void)
         LaunchIdle();
         SiteIdle();
         DbgIdle();
+        KeepAwakeIdle();
         if (cleanupAt && TickCount() >= cleanupAt) {
             cleanupAt = 0;
             DeleteOldCopy();

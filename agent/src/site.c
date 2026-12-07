@@ -838,7 +838,7 @@ void SiteCommand(const char *args, const char *cwd, ReplyFn reply, void *ctx, in
         char key[32] = "", *value = strchr(rest, ' ');
         snprintf(key, sizeof key, "%.*s", value ? (int)(value - rest) : (int)strlen(rest), rest);
         if (!value || !SetPref(key, value + 1)) {
-            reply(ctx, "501 PREF pasv_low|pasv_high|password|idle_sleep|launchappl_port|launchappl_takeover|autostart|autostart_delay|autostart_path value");
+            reply(ctx, "501 PREF pasv_low|pasv_high|password|idle_sleep|launchappl_port|launchappl_takeover|autostart|autostart_delay|autostart_path|keep_awake value");
         } else {
             snprintf(line, sizeof line, "200 %s set (port changes need a restart)", key);
             reply(ctx, line);

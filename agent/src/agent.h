@@ -9,7 +9,7 @@
 #include <OpenTransportProviders.h>
 #include <Processes.h>
 
-#define AGENT_VERSION "0.3.7"
+#define AGENT_VERSION "0.3.8"
 #ifndef AGENT_BUILD
 #define AGENT_BUILD "dev"
 #endif
@@ -36,6 +36,7 @@ typedef struct {
     int autostart;                  /* launch the project app when the Mac boots */
     long autostartDelay;            /* seconds after the agent started */
     char autostartPath[PATH_MAX_LEN]; /* "" = project_dir/project_app */
+    int keepAwake;                  /* 1 = keep the Mac out of system sleep (display may sleep) */
 } Prefs;
 int SetPref(const char *key, const char *value); /* main.c: 0 = unknown key */
 extern Prefs gPrefs;

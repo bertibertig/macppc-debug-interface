@@ -70,6 +70,11 @@ def ensure_agent_current(t, force: bool = False, progress=None) -> dict:
     version, build = update.parse_version(reply)
     if build == want and not force:
         return {"current": True, "version": version, "build": build}
+    mine = update.checkout_agent_version()
+    if not force and update.is_newer(version, mine):
+        return {"current": False, "version": version, "build": build, "want": want,
+                "skipped": f"agent {version} is newer than this checkout ({mine}): not downgraded "
+                           "(update macdbg, or agent_update --force)"}
     if _jobs_running(t["id"]):
         return {"current": False, "build": build, "want": want,
                 "skipped": "a job is running on this target; update later"}
@@ -86,9 +91,17 @@ def ensure_agent_current(t, force: bool = False, progress=None) -> dict:
     return {"updated": True, "from": build or version, "to": want, "reply": reply}
 
 
-def _auto_update(t, progress=None) -> dict | None:
+def auto_update_enabled(t) -> bool:
+    """Off with MACDBG_AUTO_UPDATE=0, "auto_update": false in targets.json, or
+    in the target's agent entry (macdbg auto_update off [--target id])."""
+    if os.environ.get("MACDBG_AUTO_UPDATE", "").strip().lower() in ("0", "false", "no", "off"):
+        return False
     raw, _ = config.load_raw()
-    if not raw.get("auto_update", True) or not t.get("agent", {}).get("auto_update", True):
+    return bool(raw.get("auto_update", True)) and bool(t.get("agent", {}).get("auto_update", True))
+
+
+def _auto_update(t, progress=None) -> dict | None:
+    if not auto_update_enabled(t):
         return None
     try:
         return ensure_agent_current(t, progress=progress)
@@ -490,6 +503,41 @@ def op_framework_version(probe=True, fetch=False):
                                        "current": build == out["agent_sources"]}
             except (OSError, ftplib.Error, EOFError) as error:
                 out["targets"][key] = {"error": str(error)}
+    return out
+
+
+@op("framework", "Automatic agent update on/off: when status or a project action finds an older "
+    "agent, macdbg replaces it (never with an older build). Without `state` it shows the "
+    "setting; with --target it applies to that Mac only. MACDBG_AUTO_UPDATE=0 turns it off "
+    "for one shell.", target=Param(str, None, "only this target (default: all)"),
+    state=Param(str, None, "on or off (omit to show)", ["on", "off"]))
+def op_auto_update(target=None, state=None):
+    raw = config.load_for_write()
+    if state is not None:
+        if target:
+            _target(target)  # must exist
+            entry = raw.setdefault("targets", {}).setdefault(target, {})
+            agent_entry = entry.setdefault("agent", {})
+            if state == "on":
+                agent_entry.pop("auto_update", None)
+            else:
+                agent_entry["auto_update"] = False
+        elif state == "on":
+            raw["auto_update"] = True
+        else:
+            raw["auto_update"] = False
+        config.save_raw(raw)
+    merged, _ = config.load_raw()
+    out = {"global": bool(merged.get("auto_update", True)),
+           "env_off": os.environ.get("MACDBG_AUTO_UPDATE", "").strip().lower() in ("0", "false", "no", "off"),
+           "targets": {}}
+    for key in ([target] if target else list(merged.get("targets", {}))):
+        try:
+            t = config.target(key)
+        except config.ConfigError:
+            continue
+        if _has(t, "agent"):
+            out["targets"][key] = "on" if auto_update_enabled(t) else "off"
     return out
 
 

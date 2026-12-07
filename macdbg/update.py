@@ -69,6 +69,26 @@ def build_id_of(binary: str) -> str | None:
         return None
 
 
+def checkout_agent_version() -> str | None:
+    """AGENT_VERSION from agent/src/agent.h of the checkout."""
+    try:
+        with open(os.path.join(REPO, "agent", "src", "agent.h"), encoding="ascii", errors="replace") as handle:
+            match = re.search(r'#define AGENT_VERSION "([^"]+)"', handle.read())
+    except OSError:
+        return None
+    return match.group(1) if match else None
+
+
+def version_key(version: str | None) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.findall(r"\d+", version or ""))
+
+
+def is_newer(version: str | None, than: str | None) -> bool:
+    """version is a higher release than `than` (unknown versions never are)."""
+    a, b = version_key(version), version_key(than)
+    return bool(a and b) and a > b
+
+
 def parse_version(reply: str) -> tuple[str | None, str | None]:
     match = _VERSION.search(reply or "")
     return (match.group(1), match.group(2)) if match else (None, None)

@@ -171,7 +171,15 @@ def op_status(target=None):
                 build = update.parse_version(out["agent"]["version"])[1]
                 out["agent"]["current"] = build == update.agent_source_hash()
                 if not out["agent"]["current"]:
-                    out["agent"]["hint"] = "outdated: agent_update (or project_select/project_run do it)"
+                    from .ops_projects import _auto_update
+                    result = _auto_update(t)
+                    if result is None:
+                        out["agent"]["hint"] = "outdated; auto-update is off: agent_update"
+                    else:
+                        out["agent"]["auto_update"] = result
+                        if result.get("updated"):
+                            out["agent"]["version"] = result.get("reply", out["agent"]["version"])
+                            out["agent"]["current"] = True
             except (OSError, ftplib.Error, EOFError) as error:
                 out["agent"]["error"] = str(error)
     if _has(t, "launchappl"):

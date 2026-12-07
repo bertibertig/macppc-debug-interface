@@ -31,7 +31,7 @@ Debug-Bibliothek, Eingaben und Screenshots auch nativ unter OS X gehen.
 |---|---|
 | `macdbg/` | Host-Werkzeug (Python ≥ 3.10, keine Abhängigkeiten): CLI, MCP-Server, TUI, natives Retro68-LaunchAPPL-Protokoll, FTP-Client, eigener Host-FTP-Server, ssh für OS X, Run-Records + Commits |
 | `agent/` | **MacDbgAgent** (C, Retro68, PowerPC, Open Transport): eigener FTP-Server für Classic Mac OS mit `SITE`-Erweiterungen für Prozesse, Screenshots, Maus/Tastatur, Systeminfo, Selbst-Update, plus LaunchAPPL-kompatibler Listener (Port 1984), der Apps in den Ordner des gewählten Projekts legt |
-| `dist/MacDbgAgent-0.3.7.bin` | Das Paket für den Mac (MacBinary II) |
+| `dist/MacDbgAgent-0.3.8.bin` | Das Paket für den Mac (MacBinary II) |
 | `tools/macdbg-setup` | Host-Setup: prüft Voraussetzungen, baut den Agent, öffnet die TUI |
 | `docs/CONCEPT.md` | Konzept, Architektur, Fahrplan ([English](docs/CONCEPT.en.md)) |
 | `docs/PROTOCOL.md` | Agent-Protokoll (FTP + SITE), LaunchAPPL-Protokoll, Bildformat ([English](docs/PROTOCOL.en.md)) |
@@ -72,7 +72,7 @@ selbst der FTP-Server (Port 2121) und ersetzt mit seinem LaunchAPPL-Listener
 (Port 1984) auch LaunchAPPLServer. RumpusFTP/LaunchAPPLServer werden nur
 noch für den allerersten Transport gebraucht (oder gar nicht, per Diskette/CD).
 
-1. `dist/MacDbgAgent-0.3.7.bin` auf den Mac bringen — eine der Varianten:
+1. `dist/MacDbgAgent-0.3.8.bin` auf den Mac bringen — eine der Varianten:
    - per laufendem LaunchAPPLServer: `macdbg agent_deploy --method launchappl`
      (startet den Agent direkt; LaunchAPPL bleibt belegt, solange er läuft),
    - per RumpusFTP/anderem FTP: `macdbg agent_deploy --method ftp`, dann auf
@@ -83,16 +83,24 @@ noch für den allerersten Transport gebraucht (oder gar nicht, per Diskette/CD).
    Updates ersetzen ihn dort an Ort und Stelle.
    Beim ersten Start legt er `MacDbgAgent Prefs` an (Port 2121, Passiv-Ports
    2122–2129, optional Passwort).
+   Ab 0.3.8 hält der Agent den Mac wach, solange er läuft (kein Ruhezustand
+   durch das Kontrollfeld „Energie sparen“); der Bildschirm darf weiter
+   ausgehen. Abschalten: `macdbg site --command "PREF keep_awake 0"`.
 3. Danach hält `macdbg` den Agent selbst aktuell (siehe „Projekte und Updates“).
 4. Für den LaunchAPPL-Listener LaunchAPPLServer beenden bzw. aus den
    Startobjekten nehmen (beide wollen Port 1984).
 
 **Startet der Agent nach dem Hochfahren nicht von selbst?** Typischer
-Grund: Der Finder will beim Start Server-Volumes (AFP) aktivieren und
-wartet auf ein Passwort bzw. den Schlüsselbund. Diese Volumes liegen als
-Aliase (Typ `srvr`) in `Systemordner/Server`; aus dem Systemordner
-herausschieben, dann bootet der Mac ohne Rückfrage. Ein Doppelklick auf den
-Alias aktiviert das Volume weiterhin von Hand.
+Grund: Der Finder bindet Server-Volumes (AFP) ein, bevor er die
+Startobjekte öffnet, und wartet auf ein Passwort oder auf die Bestätigung
+des Schlüsselbunds („Das Programm ‚Finder' benötigt Zugriff …“). Das gilt
+auch, wenn das Passwort im Schlüsselbund liegt: Mac OS 9 fragt pro
+Programm nach, und der Haken „ohne Warnmeldung erlauben“ hält nur bis zum
+Neustart. Es gilt ebenso für Server-Aliase direkt in „Startobjekte“. Diese
+Volumes liegen als Aliase (Typ `srvr`) in `Systemordner/Server`; aus dem
+Systemordner herausschieben, am besten auf den Schreibtisch (`Desktop
+Folder` des Startvolumes). Dann bootet der Mac ohne Rückfrage, und ein
+Doppelklick auf den Alias bindet das Volume bei Bedarf ein.
 
 OS X 10.x (noch nicht getestet, siehe oben): „Entfernte Anmeldung“ (sshd)
 einschalten, `ssh`-Eintrag im Ziel anlegen (`"legacy": true` für die alten
@@ -129,8 +137,13 @@ werden dabei aus einer Liste gewählt (Pfeiltasten, Tippen springt zum
 Namen, Enter, Esc bricht ab; bei `a` legt „+ new“ ein neues Projekt an).
 
 Updates: Die Build-ID des Agents ist ein Hash seiner Quellen. Weicht der
-Agent auf einem Mac ab, ersetzen `project_select`/`project_run` ihn
-automatisch (`SITE UPDATE`, ein paar Sekunden). `macdbg framework_update`
+Agent auf einem Mac ab, ersetzen `status` (ab 0.3.8, auch die Überwachung
+in der TUI) und `project_select`/`project_run` ihn automatisch
+(`SITE UPDATE`, ein paar Sekunden). Ein Agent, der neuer ist als der
+Checkout, wird nicht auf einen älteren Stand zurückgesetzt. Abschalten:
+`macdbg auto_update --state off` (alle Macs) oder mit `--target <id>` (nur
+dieser Mac), wieder an mit `--state on`; ohne `--state` zeigt es den Stand.
+`MACDBG_AUTO_UPDATE=0` schaltet es für eine Shell ab. `macdbg framework_update`
 holt neue Commits (`git pull --ff-only`), testet, baut den Agent neu, rollt
 ihn aus und startet den MCP-Server auf dem neuen Code neu.
 `framework_version` zeigt den Stand.
@@ -334,6 +347,11 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU mit Agent (Ports 12121, 2122-21
 ```bash
 python3 -m unittest discover tests
 ```
+
+Stand 0.3.8 (2026-12-07): 53 Host-Unit-Tests grün. Auf Power Mac G4 und
+iBook G3: Autostart aus „Startobjekte“ nach Neustart, G4 60 min
+ohne Ruhezustand (`keep_awake`), auf dem iBook Auto-Update bei `status` (0.3.7 → 0.3.8)
+und der Schalter `auto_update` aus/an.
 
 Stand 0.3.7 (2026-12-07): 50 Host-Unit-Tests grün. Auf echter Hardware
 geprüft: Power Mac G4 Sawtooth und iBook G3 700 MHz (750FX) mit

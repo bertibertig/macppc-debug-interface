@@ -36,6 +36,24 @@ class ProjectRegistryTest(unittest.TestCase):
     def call(self, op_name, **kwargs):
         return ops.OPS[op_name].func(**kwargs)
 
+    def test_auto_update_switch(self):
+        from macdbg import ops_projects
+        raw = config.load_for_write()
+        raw["targets"].setdefault("pb", {})["agent"] = {"port": 2121}
+        config.save_raw(raw)
+        self.assertEqual(self.call("auto_update")["targets"], {"pb": "on"})
+        self.call("auto_update", target="pb", state="off")
+        self.assertFalse(ops_projects.auto_update_enabled(config.target("pb")))
+        self.assertIsNone(ops_projects._auto_update(config.target("pb")))
+        self.call("auto_update", target="pb", state="on")
+        self.assertTrue(ops_projects.auto_update_enabled(config.target("pb")))
+        self.call("auto_update", state="off")
+        self.assertEqual(self.call("auto_update")["targets"], {"pb": "off"})
+        self.call("auto_update", state="on")
+        with mock.patch.dict(os.environ, {"MACDBG_AUTO_UPDATE": "0"}):
+            self.assertFalse(ops_projects.auto_update_enabled(config.target("pb")))
+        self.assertTrue(ops_projects.auto_update_enabled(config.target("pb")))
+
     def test_target_playtest_root(self):
         out = self.call("target_playtest_root", target="pb", folder="/Mac HD/Playtests/")
         self.assertEqual(out["playtest_root"], "/Mac HD/Playtests")
@@ -108,6 +126,23 @@ class UpdateTest(unittest.TestCase):
             build.assert_not_called()
             with self.assertRaises(ops.OpError):
                 ops.OPS["framework_update"].func()
+
+    def test_version_compare(self):
+        self.assertTrue(update.is_newer("0.3.10", "0.3.8"))
+        self.assertFalse(update.is_newer("0.3.8", "0.3.8"))
+        self.assertFalse(update.is_newer("0.3.7", "0.3.8"))
+        self.assertFalse(update.is_newer(None, "0.3.8"))
+        self.assertEqual(update.checkout_agent_version().count("."), 2)
+
+    def test_no_downgrade(self):
+        # an agent newer than this checkout is left alone (unless forced)
+        from macdbg import ops_projects
+        with mock.patch.object(ops_projects, "_agent_version",
+                               return_value="MacDbgAgent 9.9.9 build deadbeef PPC OpenTransport"), \
+                mock.patch.object(ops_projects, "op_agent_deploy") as deploy:
+            out = ops_projects.ensure_agent_current({"id": "m", "agent": {}})
+        self.assertIn("not downgraded", out["skipped"])
+        deploy.assert_not_called()
 
     def test_tools_registered(self):
         for name in ("projects", "project_add", "project_select", "project_run", "project_logs",
