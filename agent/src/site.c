@@ -141,6 +141,7 @@ static const char *CpuName(long t)
     case 0x110: return "7450 (G4)";
     case 0x111: return "7455 (G4)";
     case 0x112: return "7447 (G4)";
+    case 0x120: return "750FX (G3)";
     default: return "?";
     }
 }

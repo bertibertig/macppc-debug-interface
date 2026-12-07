@@ -780,10 +780,13 @@ def op_agent_deploy(target=None, method="launchappl", binary=None, remote="/MacD
             f.put(binary, remote + ".bin")
         return {"uploaded": remote + ".bin",
                 "next": "unpack with StuffIt Expander / MacBinary on the Mac and open it"}
+    from .ops_playtest import startup_volume
     with agent(t) as a:
-        volume = next((e.name for e in a.list("/") if e.is_dir), None)
+        # the startup volume (first writable one in SITE INFO): the first entry
+        # of "/" can be a locked CD, where the upload fails with -44
+        volume = startup_volume(a.site("INFO"))
         if not volume:
-            raise OpError("agent lists no volume")
+            raise OpError("agent lists no writable volume")
         staging = f"/{volume}/MacDbgAgent update"
         saved_root, a.root = a.root, ""
         try:
