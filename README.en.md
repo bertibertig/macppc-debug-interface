@@ -270,10 +270,17 @@ volume's free space from `SITE INFO` and stops before anything is copied;
 most 2 GB through that call, so there it is only a note. **Progress:**
 each file as `[x/y]` with MB of MB in the log, `job_status` returns
 `progress` (files and bytes done/total, current file, after every 32 KB
-block), TUI and CLI show a progress bar.
+block), TUI and CLI show a progress bar. **Desktop alias:** `--desktop-alias true` puts a Finder
+alias of the app on the Mac's desktop after the copy (name: the project's
+name or `--alias-name`; an alias of the same name is replaced). On its own:
+`macdbg alias --path <file/folder> [--alias name]`. The alias carries the
+application's icon as its custom icon, so it is right at once, even before
+the Finder knows the freshly copied application.
 
 ```bash
 macdbg project_playtest --project s4 --launch true
+macdbg project_playtest --project ra2 --target powermacG4 --desktop-alias true \
+    --alias-name "Alarmstufe Rot 2 PPC"
 macdbg project_edit --name s4 --game-dir ~/Coding/Siedler4-PPC/game_files \
     --playtest-keep Config/GameSettings.cfg
 macdbg playtest_check --project s4      # game data complete per the list?
@@ -418,7 +425,7 @@ rebuild and rollout. `tests/macapp/` is a small test app for this.
 Status 0.1 (2026-11-27): host unit tests (MacBinary, host ftpd, LaunchAPPL
 against a fake server, PNG, MCP) pass. Agent checked in QEMU (Mac OS
 9.2.2, G3): FTP transfers (1 MB binary identical), MacBinary upload/
-download (forks + type identical), SETTYPE/GETINFO, rename/move, PS,
+download (forks + type identical), SETTYPE/GETINFO, ALIAS, rename/move, PS,
 LAUNCH, QUITAPP, SHOT (1024×768), mouse/click/double-click, Cmd keys,
 SITE UPDATE, LaunchAPPLServer via the native client (Retro68
 AutomatedTests `Log`, `File`). **Not yet on real hardware** and not tested

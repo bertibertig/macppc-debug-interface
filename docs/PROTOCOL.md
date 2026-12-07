@@ -35,6 +35,7 @@ ABOR STAT HELP SITE`. Kein aktiver Modus (`PORT` → 502).
 | `SITE FORK DATA\|RSRC\|MACB` | Fork für RETR/STOR/SIZE dieser Sitzung. `MACB`: RETR liefert MacBinary II, STOR dekodiert MacBinary I/II/III (CRC geprüft) in beide Forks + Typ/Creator/Flags/Daten |
 | `SITE GETINFO pfad` | `kind= type= creator= flags= data= rsrc= locked= created= modified=` |
 | `SITE SETTYPE pfad TYPE CREA` | `200 OK` |
+| `SITE ALIAS ziel[<TAB>alias]` | `alias=/pfad` und `target= type= creator= icon=custom\|finder` — Finder-Alias (`NewAlias`, Flag `kIsAlias`; Programm → `adrp`/Creator des Programms, Ordner `fdrp`, Volume `disk`). `alias`: Name auf dem Schreibtisch (Standard: Name des Ziels), sonst Pfad (vorhandener Ordner: darin unter dem Namen des Ziels). Ein Alias gleichen Namens wird ersetzt, eine andere Datei nicht. Das Symbol des Ziels (eigenes Symbol, sonst aus `BNDL`/`FREF`) kommt als eigenes Symbol in den Alias, weil der Finder ein per FTP kopiertes Programm noch nicht in der Desktop-Datenbank hat |
 | `SITE PS` | je Prozess: `psn type creator size_kb free_kb active_s launched_s front(*) name` |
 | `SITE LAUNCH pfad` | `200 PSN hi.lo` (`LaunchApplication`, blockiert nicht) |
 | `SITE QUITAPP psn\|name` | Apple Event `aevt/quit` |

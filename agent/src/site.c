@@ -21,6 +21,9 @@
 #include <Traps.h>
 #include <Script.h>
 #include <DateTimeUtils.h>
+#include <Aliases.h>
+#include <Folders.h>
+#include <Finder.h>
 
 /* deferred actions (run after the reply went out) */
 static int gPendingAction; /* 1 restart, 2 shutdown, 3 quit agent, 4 start update + quit */
@@ -576,6 +579,219 @@ static void SetType(const char *args, ReplyFn reply, void *ctx)
     reply(ctx, line);
 }
 
+/* ------------------------------------------------------------------ aliases */
+
+/* An alias file as the Finder makes it ("Make Alias"), usually on the desktop:
+   'alis' 0 from NewAlias, Finder flag kIsAlias, type/creator by the target
+   (application -> 'adrp' + its creator, folder 'fdrp', volume 'disk', other
+   files the target's own). The target's icon family is copied in as the
+   alias's custom icon: an application copied by FTP is not yet in the
+   desktop database, so the Finder would show a generic alias icon until it
+   has seen the application once (found deploying RA2 PPC to a G4). */
+static const OSType kIconTypes[] = {'ICN#', 'icl8', 'icl4', 'ics#', 'ics8', 'ics4'};
+#define ICON_TYPES (sizeof kIconTypes / sizeof kIconTypes[0])
+
+/* Resource ID of the icon family the Finder shows for a file of `type` owned
+   by the current resource file's bundle: BNDL -> FREF of that type -> local
+   icon ID -> 'ICN#' resource ID. 0 = none. */
+static short BundleIconID(OSType type)
+{
+    Handle bndl = Get1IndResource('BNDL', 1);
+    short localIcon = -1, result = 0;
+    if (!bndl) return 0;
+    for (int pass = 0; pass < 2 && (pass == 0 || localIcon >= 0); pass++) {
+        unsigned char *b = (unsigned char *)*bndl, *end = b + GetHandleSize(bndl);
+        unsigned char *q = b + 6;
+        if (q + 2 > end) break;
+        int types = ((q[0] << 8) | q[1]) + 1;
+        q += 2;
+        for (int t = 0; t < types && q + 6 <= end; t++) {
+            OSType rt;
+            memcpy(&rt, q, 4);
+            int n = ((q[4] << 8) | q[5]) + 1;
+            q += 6;
+            for (int k = 0; k < n && q + 4 <= end; k++, q += 4) {
+                short local = (short)((q[0] << 8) | q[1]), id = (short)((q[2] << 8) | q[3]);
+                if (pass == 0 && rt == 'FREF' && localIcon < 0) {
+                    Handle fref = Get1Resource('FREF', id);
+                    if (fref && GetHandleSize(fref) >= 6) {
+                        OSType ft;
+                        memcpy(&ft, *fref, 4);
+                        if (ft == type) localIcon = (short)(((unsigned char)(*fref)[4] << 8) | (unsigned char)(*fref)[5]);
+                    }
+                } else if (pass == 1 && rt == 'ICN#' && local == localIcon) {
+                    result = id;
+                }
+            }
+        }
+    }
+    return result;
+}
+
+/* Copies of the target's icon family (custom icon, else the bundle's icon
+   for its type); returns how many were found. */
+static int TargetIcons(const FSSpec *target, OSType type, int customIcon, Handle icons[ICON_TYPES])
+{
+    short saved = CurResFile(), ref, id;
+    int found = 0;
+    memset(icons, 0, sizeof(Handle) * ICON_TYPES);
+    SetResLoad(true);
+    ref = FSpOpenResFile(target, fsRdPerm);
+    if (ref == -1) return 0;
+    UseResFile(ref);
+    id = customIcon ? kCustomIconResource : BundleIconID(type);
+    if (id) {
+        for (unsigned i = 0; i < ICON_TYPES; i++) {
+            Handle h = Get1Resource(kIconTypes[i], id);
+            if (h && HandToHand(&h) == noErr) { icons[i] = h; found++; }
+        }
+    }
+    CloseResFile(ref);
+    UseResFile(saved);
+    return found;
+}
+
+/* SITE ALIAS target[<TAB>alias]: alias = name on the desktop (default: the
+   target's name), or a path: an existing folder takes the alias under the
+   target's name, else the full path of the alias file. An alias already
+   there is replaced; any other file is not. */
+static void MakeAlias(const char *args, const char *cwd, ReplyFn reply, void *ctx)
+{
+    char buf[PATH_MAX_LEN * 2 + 2], tpath[PATH_MAX_LEN], apath[PATH_MAX_LEN], line[PATH_MAX_LEN + 64], t[5], c[5];
+    FSSpec target, spec;
+    CInfoPBRec pb;
+    FInfo fi;
+    OSType type, creator;
+    int isRoot, isDir = 0, customIcon = 0, nIcons = 0;
+    long dirID;
+    short vRef, ref, saved = CurResFile();
+    AliasHandle alias = NULL;
+    Handle icons[ICON_TYPES] = {0};
+    OSErr err;
+
+    snprintf(buf, sizeof buf, "%s", args);
+    char *dest = strchr(buf, '\t');
+    if (dest) *dest++ = 0; else dest = "";
+    if (!buf[0]) { reply(ctx, "501 ALIAS target[<TAB>alias]"); return; }
+    FsJoin(cwd, buf, tpath);
+    err = FsSpec(tpath, &target, &isRoot);
+    if (!err && isRoot) err = bdNamErr;
+    if (!err && target.parID == fsRtParID) {
+        isDir = 1;
+        type = 'disk'; creator = 'MACS';
+    } else if (!err && !(err = FsInfo(&target, &pb))) {
+        if (pb.hFileInfo.ioFlAttrib & ioDirMask) {
+            isDir = 1;
+            type = 'fdrp'; creator = 'MACS';
+        } else {
+            type = pb.hFileInfo.ioFlFndrInfo.fdType;
+            creator = pb.hFileInfo.ioFlFndrInfo.fdCreator;
+            customIcon = (pb.hFileInfo.ioFlFndrInfo.fdFlags & kHasCustomIcon) != 0;
+            if (pb.hFileInfo.ioFlFndrInfo.fdFlags & kIsAlias) {
+                reply(ctx, "550 target is an alias itself");
+                return;
+            }
+        }
+    }
+    if (err) { snprintf(line, sizeof line, "550 target: %s", FsErr(err)); reply(ctx, line); return; }
+
+    /* where the alias goes */
+    if (!dest[0] || !strchr(dest, '/')) {
+        err = FindFolder(kOnSystemDisk, kDesktopFolderType, kCreateFolder, &vRef, &dirID);
+        if (!err) {
+            Str255 name;
+            if (dest[0]) { if (strlen(dest) > 31) err = bdNamErr; else CToP(dest, name); }
+            else memcpy(name, target.name, target.name[0] + 1);
+            if (!err) {
+                err = FSMakeFSSpec(vRef, dirID, name, &spec);
+                if (err == fnfErr) err = noErr;
+            }
+        }
+    } else {
+        int destRoot, destIsDir = 0;
+        long destDir;
+        FsJoin(cwd, dest, apath);
+        err = FsSpec(apath, &spec, &destRoot);
+        if (!err && !destRoot && !FsDirID(&spec, &destDir, &destIsDir) && destIsDir) {
+            err = FSMakeFSSpec(spec.vRefNum, destDir, target.name, &spec);
+        } else if (destRoot) err = bdNamErr;
+        if (err == fnfErr) err = noErr;
+    }
+    if (err) { snprintf(line, sizeof line, "550 alias: %s", FsErr(err)); reply(ctx, line); return; }
+    if (FSpGetFInfo(&spec, &fi) == noErr) {
+        if (!(fi.fdFlags & kIsAlias)) { reply(ctx, "550 a file that is no alias has that name"); return; }
+        if ((err = FSpDelete(&spec)) != noErr) {
+            snprintf(line, sizeof line, "550 old alias: %s", FsErr(err)); reply(ctx, line); return;
+        }
+    } else {
+        CInfoPBRec dpb;
+        FSSpec probe = spec;
+        if (FsInfo(&probe, &dpb) == noErr) { reply(ctx, "550 a folder has that name"); return; }
+    }
+
+    if (type == 'APPL' || type == 'APPC' || type == 'APPD') type = 'adrp';
+    if (!isDir) nIcons = TargetIcons(&target, pb.hFileInfo.ioFlFndrInfo.fdType, customIcon, icons);
+    err = NewAlias(NULL, &target, &alias);
+    if (!err) {
+        FSpCreateResFile(&spec, creator, type, smSystemScript);
+        err = ResError();
+    }
+    if (!err) {
+        ref = FSpOpenResFile(&spec, fsRdWrPerm);
+        err = ref == -1 ? ResError() : noErr;
+        if (!err) {
+            UseResFile(ref);
+            AddResource((Handle)alias, 'alis', 0, "\p");
+            err = ResError();
+            if (!err) alias = NULL; /* now owned by the resource file */
+            for (unsigned i = 0; !err && i < ICON_TYPES; i++)
+                if (icons[i]) {
+                    AddResource(icons[i], kIconTypes[i], kCustomIconResource, "\p");
+                    if (ResError() == noErr) icons[i] = NULL;
+                }
+            CloseResFile(ref);
+            UseResFile(saved);
+        }
+    }
+    if (!err && !(err = FSpGetFInfo(&spec, &fi))) {
+        fi.fdFlags = (fi.fdFlags | kIsAlias | (nIcons ? kHasCustomIcon : 0)) & ~kHasBeenInited;
+        err = FSpSetFInfo(&spec, &fi);
+    }
+    if (alias) DisposeHandle((Handle)alias);
+    for (unsigned i = 0; i < ICON_TYPES; i++) if (icons[i]) DisposeHandle(icons[i]);
+    if (err) {
+        FSpDelete(&spec);
+        snprintf(line, sizeof line, "550 %s", FsErr(err));
+        reply(ctx, line);
+        return;
+    }
+    /* a newer modification date makes the Finder look at the folder again */
+    {
+        CInfoPBRec dpb;
+        Str255 none;
+        memset(&dpb, 0, sizeof dpb);
+        dpb.dirInfo.ioNamePtr = none;
+        dpb.dirInfo.ioVRefNum = spec.vRefNum;
+        dpb.dirInfo.ioDrDirID = spec.parID;
+        dpb.dirInfo.ioFDirIndex = -1;
+        if (PBGetCatInfoSync(&dpb) == noErr) {
+            unsigned long now;
+            GetDateTime(&now);
+            dpb.dirInfo.ioDrMdDat = now;
+            dpb.dirInfo.ioDrDirID = spec.parID;
+            dpb.dirInfo.ioNamePtr = NULL; /* the folder by its ID alone */
+            PBSetCatInfoSync(&dpb);
+        }
+    }
+    if (FsSpecToPath(spec.vRefNum, spec.parID, spec.name, apath)) PToC(spec.name, apath);
+    FourCC(type, t);
+    FourCC(creator, c);
+    reply(ctx, "200-ALIAS");
+    OutLine(reply, ctx, "alias=%s", apath);
+    OutLine(reply, ctx, "target=%s type=%s creator=%s icon=%s", tpath, t, c, nIcons ? "custom" : "finder");
+    reply(ctx, "200 End");
+}
+
 /* ------------------------------------------------------------- self-update */
 
 OSErr AgentStartUpdate(FSSpec newSpec)
@@ -637,6 +853,7 @@ static const char *kHelp[] = {
     "KEY code [char] [mods]   key down+up event (mods: cmd 256 shift 512 option 2048 ctrl 4096)",
     "KEYDOWN code / KEYUP code  hold/release (event + KeyMap)",
     "TYPE text                type text (US key codes)",
+    "ALIAS target[<TAB>alias] make a Finder alias (default: on the desktop)",
     "INFO                     system information",
     "FLUSH                    flush all volumes",
     "QUIET seconds            wake up rarely (measurements)",
@@ -740,6 +957,8 @@ void SiteCommand(const char *args, const char *cwd, ReplyFn reply, void *ctx, in
     } else if (!strcmp(verb, "GETINFO")) {
         FsJoin(cwd, rest, path);
         GetInfo(path, reply, ctx);
+    } else if (!strcmp(verb, "ALIAS")) {
+        MakeAlias(rest, cwd, reply, ctx);
     } else if (!strcmp(verb, "SETTYPE")) {
         char joined[PATH_MAX_LEN + 16];
         char *last2 = strrchr(rest, ' ');

@@ -273,10 +273,17 @@ meldet Mac OS 9 über diese Abfrage höchstens mit 2 GB, dort gibt es nur
 einen Hinweis. **Fortschritt:** jede Datei als `[x/y]` mit MB von MB im
 Log, `job_status` liefert `progress` (Dateien und Bytes fertig/gesamt,
 aktuelle Datei, nach jedem 32-KB-Block), TUI und CLI zeigen einen
-Fortschrittsbalken.
+Fortschrittsbalken. **Alias auf dem Schreibtisch:** `--desktop-alias true`
+legt nach dem Kopieren einen Finder-Alias der App auf den Schreibtisch des
+Macs (Name: Projektname oder `--alias-name`; ein Alias gleichen Namens
+wird ersetzt). Einzeln: `macdbg alias --path <Datei/Ordner> [--alias Name]`.
+Der Alias trägt das Symbol des Programms als eigenes Symbol, so stimmt es
+sofort, auch bevor der Finder das frisch kopierte Programm kennt.
 
 ```bash
 macdbg project_playtest --project s4 --launch true
+macdbg project_playtest --project ra2 --target powermacG4 --desktop-alias true \
+    --alias-name "Alarmstufe Rot 2 PPC"
 macdbg project_edit --name s4 --game-dir ~/Coding/Siedler4-PPC/game_files \
     --playtest-keep Config/GameSettings.cfg
 macdbg playtest_check --project s4      # Daten laut Liste vollständig?
@@ -423,7 +430,7 @@ Neubau und Ausrollen. `tests/macapp/` ist eine kleine Test-App dafür.
 Stand 0.1 (2026-11-27): Host-Unit-Tests (MacBinary, Host-ftpd, LaunchAPPL
 gegen Fake-Server, PNG, MCP) grün. Agent in QEMU (Mac OS 9.2.2, G3) geprüft:
 FTP-Transfers (1 MB binär identisch), MacBinary-Upload/Download (Forks + Typ
-identisch), SETTYPE/GETINFO, Umbenennen/Verschieben, PS, LAUNCH, QUITAPP,
+identisch), SETTYPE/GETINFO, ALIAS, Umbenennen/Verschieben, PS, LAUNCH, QUITAPP,
 SHOT (1024×768), Maus/Klick/Doppelklick, Cmd-Tasten, SITE UPDATE,
 LaunchAPPLServer per nativem Client (Retro68-AutomatedTests `Log`, `File`).
 **Noch nicht auf echter Hardware** und nicht unter 8.6 / OS X getestet.

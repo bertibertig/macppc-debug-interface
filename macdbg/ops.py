@@ -332,6 +332,38 @@ def op_settype(target=None, path="", type="", creator=""):
         return a.site(f"SETTYPE {a.path(path)} {type:4.4} {creator:4.4}")
 
 
+@op("files", "Make a Finder alias of a remote file, folder or volume (agent), by default on the "
+    "desktop under the target's name; an alias of that name is replaced. The alias carries the "
+    "target's icon as its custom icon, so it shows right before the Finder has seen the target.",
+    target=TARGET, path=Param(str, REQUIRED, "remote path of the original"),
+    alias=Param(str, "", "name on the desktop, or a remote path (an existing folder takes the "
+                         "alias under the original's name)"))
+def op_alias(target=None, path="", alias=""):
+    t = _target(target)
+    with agent(t) as a:
+        dest = a.path(alias) if alias.startswith("/") else alias
+        return make_alias(a, a.path(path), dest)
+
+
+def make_alias(a, path: str, dest: str = "") -> dict:
+    """SITE ALIAS on an open agent connection; returns alias=, target=, type=, ..."""
+    if "\t" in path or "\t" in dest or (dest and not dest.startswith("/") and ("/" in dest or ":" in dest)):
+        raise OpError(f"alias name {dest!r}: a name without '/' or ':', or a full remote path")
+    reply = a.site(f"ALIAS {path}\t{dest}" if dest else f"ALIAS {path}")
+    out = {}
+    for line in reply.splitlines():
+        line = line.strip()
+        if line.startswith("alias="):
+            out["alias"] = line[6:]
+        elif line.startswith("target="):
+            head, _, tail = line.rpartition(" type=")
+            out["target"] = head[7:]
+            for pair in ("type=" + tail).split():
+                key, _, value = pair.partition("=")
+                out[key] = value
+    return out
+
+
 @op("files", "Read a remote text file (Mac line ends converted), optionally from a byte offset; "
     "returns text and the next offset for polling logs.", target=TARGET,
     path=Param(str, REQUIRED, "remote path"), offset=Param(int, 0, "start byte"),

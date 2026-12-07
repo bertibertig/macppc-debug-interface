@@ -57,6 +57,11 @@ class FakeAgent:
             return ""
         if command.startswith("LAUNCH"):
             return "launched 0.1234"
+        if command.startswith("ALIAS "):
+            path, _, name = command[6:].partition("\t")
+            name = name or posixpath.basename(path)
+            return ("ALIAS\n alias=/HD/Desktop Folder/" + name + "\n target=" + path
+                    + " type=adrp creator=GAME icon=custom\nEnd")
         return "ok"
 
 
@@ -172,6 +177,24 @@ class PlaytestTest(unittest.TestCase):
         self.assertEqual(out["data"]["unchanged"], 2)
         self.assertEqual(out["data"]["kept"], ["Game.set"])
         self.assertEqual(out["psn"], "0.1234")
+
+    def test_desktop_alias(self):
+        out = ops_playtest.playtest_deploy(self.t, self.p, self.binary, build=False,
+                                           desktop_alias=True)
+        self.assertIn("ALIAS /HD/Playtest/Game PPC/Game\tGame PPC", self.fake.sites)
+        self.assertEqual(out["alias"], "/HD/Desktop Folder/Game PPC")
+        out = ops_playtest.playtest_deploy(self.t, self.p, self.binary, build=False,
+                                           desktop_alias=True, alias_name="Spiel")
+        self.assertEqual(out["alias"], "/HD/Desktop Folder/Spiel")
+        out = ops_playtest.playtest_deploy(self.t, self.p, self.binary, build=False)
+        self.assertNotIn("alias", out)
+
+    def test_alias_reply_and_names(self):
+        info = ops.make_alias(self.fake, "/HD/Games/My Game/Game")
+        self.assertEqual(info, {"alias": "/HD/Desktop Folder/Game", "target": "/HD/Games/My Game/Game",
+                                "type": "adrp", "creator": "GAME", "icon": "custom"})
+        with self.assertRaises(ops.OpError):
+            ops.make_alias(self.fake, "/HD/Game", "a/b")
 
     def test_full_and_app_only(self):
         ops_playtest.playtest_deploy(self.t, self.p, self.binary, build=False)

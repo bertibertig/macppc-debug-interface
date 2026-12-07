@@ -112,7 +112,7 @@ kann ihn direkt benutzen) und erweitert es über `SITE`-Befehle:
 |---|---|
 | Dateien | `LIST NLST MLSD RETR STOR APPE REST SIZE MDTM DELE MKD RMD RNFR RNTO CWD CDUP PWD` |
 | Forks | `SITE FORK DATA\|RSRC\|MACB` — Data-Fork, Rsrc-Fork oder MacBinary II (Download baut MacBinary, Upload dekodiert in beide Forks + Typ/Creator/Flags) |
-| Finder-Info | `SITE GETINFO pfad`, `SITE SETTYPE pfad TYPE CREA` |
+| Finder-Info | `SITE GETINFO pfad`, `SITE SETTYPE pfad TYPE CREA`, `SITE ALIAS ziel[<TAB>alias]` (Alias, Standard auf dem Schreibtisch) |
 | Prozesse | `SITE PS`, `SITE LAUNCH pfad`, `SITE QUITAPP psn\|name` (Apple Event `quit`), `SITE FRONT psn\|name` |
 | Bild | `SITE SHOT [pfad]` — Framebuffer des Hauptmonitors (1–32 bpp + CLUT) als Rohdatei, Host macht PNG |
 | Eingabe | `SITE MOUSE x y`, `SITE CLICK x y [ticks]`, `SITE KEY code [char] [mods]`, `SITE KEYDOWN/KEYUP code`, `SITE TYPE text` |
@@ -262,7 +262,7 @@ Ein Port ist ein **Projekt** im selben `targets.json`:
 | Gruppe | Operationen |
 |---|---|
 | Ziele | `targets`, `status` (Ping, offene Ports, Agent-Version, OS) , `targets_import` |
-| Dateien | `ls`, `stat`, `get`, `put`, `rm`, `mkdir`, `mv`, `settype`, `tail` (Log ab Offset, für Polling), `sync` (Ordner hochladen, nur geänderte Größen, HFS-31-Zeichen-Prüfung), `cat` |
+| Dateien | `ls`, `stat`, `get`, `put`, `rm`, `mkdir`, `mv`, `settype`, `alias` (Finder-Alias, Standard auf dem Schreibtisch), `tail` (Log ab Offset, für Polling), `sync` (Ordner hochladen, nur geänderte Größen, HFS-31-Zeichen-Prüfung), `cat` |
 | Start | `launchappl_run` (Job), `app_launch` (Agent, blockiert nichts), `app_quit`, `app_front`, `ps`, `wait_exit` (Job: bis Prozess weg ist), `job_status`, `job_wait`, `job_list` |
 | Debug | `sysinfo`, `screenshot` (PNG lokal + als Bild im MCP-Ergebnis), `log_collect` (Liste von Remote-Logs in einen lokalen Ordner), `agent_log` |
 | Steuern | `mouse`, `click`, `key`, `type_text`, `restart`, `flush` |

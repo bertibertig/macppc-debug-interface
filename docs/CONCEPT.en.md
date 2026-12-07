@@ -121,7 +121,7 @@ program can use it directly) and extends it through `SITE` commands:
 |---|---|
 | Files | `LIST NLST MLSD RETR STOR APPE REST SIZE MDTM DELE MKD RMD RNFR RNTO CWD CDUP PWD` |
 | Forks | `SITE FORK DATA\|RSRC\|MACB` — data fork, rsrc fork or MacBinary II (download builds MacBinary, upload decodes into both forks + type/creator/flags) |
-| Finder info | `SITE GETINFO path`, `SITE SETTYPE path TYPE CREA` |
+| Finder info | `SITE GETINFO path`, `SITE SETTYPE path TYPE CREA`, `SITE ALIAS target[<TAB>alias]` (alias, by default on the desktop) |
 | Processes | `SITE PS`, `SITE LAUNCH path`, `SITE QUITAPP psn\|name` (Apple Event `quit`), `SITE FRONT psn\|name` |
 | Picture | `SITE SHOT [path]` — framebuffer of the main monitor (1–32 bpp + CLUT) as a raw file, the host makes the PNG |
 | Input | `SITE MOUSE x y`, `SITE CLICK x y [ticks]`, `SITE KEY code [char] [mods]`, `SITE KEYDOWN/KEYUP code`, `SITE TYPE text` |
@@ -270,7 +270,7 @@ A port is a **project** in the same `targets.json`:
 | Group | Operations |
 |---|---|
 | Targets | `targets`, `status` (ping, open ports, agent version, OS) , `targets_import` |
-| Files | `ls`, `stat`, `get`, `put`, `rm`, `mkdir`, `mv`, `settype`, `tail` (log from an offset, for polling), `sync` (upload a folder, only changed sizes, HFS 31-character check), `cat` |
+| Files | `ls`, `stat`, `get`, `put`, `rm`, `mkdir`, `mv`, `settype`, `alias` (Finder alias, by default on the desktop), `tail` (log from an offset, for polling), `sync` (upload a folder, only changed sizes, HFS 31-character check), `cat` |
 | Launch | `launchappl_run` (job), `app_launch` (agent, blocks nothing), `app_quit`, `app_front`, `ps`, `wait_exit` (job: until the process is gone), `job_status`, `job_wait`, `job_list` |
 | Debug | `sysinfo`, `screenshot` (PNG locally + as an image in the MCP result), `log_collect` (list of remote logs into a local folder), `agent_log` |
 | Control | `mouse`, `click`, `key`, `type_text`, `restart`, `flush` |
