@@ -246,7 +246,8 @@ class WakeOnLanTest(unittest.TestCase):
 
 class StartupDiskTest(unittest.TestCase):
     def test_boot_device_partition(self):
-        from macdbg.ops import OpError, boot_device_for
+        from macdbg.ops import OpError
+        from macdbg.ops_boot import boot_device_for
         self.assertEqual(boot_device_for(r"mac-io/ata-4@1f000/@0:10,\\:tbxi", 9),
                          r"mac-io/ata-4@1f000/@0:9,\\:tbxi")
         self.assertEqual(boot_device_for(r"hd:9,\\:tbxi", 10), r"hd:10,\\:tbxi")

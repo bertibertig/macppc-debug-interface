@@ -25,9 +25,10 @@
 #include <Folders.h>
 #include <Finder.h>
 #include <NameRegistry.h>
+#include <Power.h>
 
 /* deferred actions (run after the reply went out) */
-static int gPendingAction; /* 1 restart, 2 shutdown, 3 quit agent, 4 start update + quit */
+static int gPendingAction; /* 1 restart, 2 shutdown, 3 quit agent, 4 start update + quit, 5 sleep */
 static FSSpec gUpdateSpec;
 static unsigned long gPendingTick;
 
@@ -498,6 +499,25 @@ void SiteIdle(void)
         int action = gPendingAction;
         gPendingAction = 0;
         if (action == 3) { gQuit = 1; return; }
+        if (action == 5) {
+            /* What Special > Sleep does: ask the Finder ('fndr'/'slep', the
+               AppleScript "tell application \"Finder\" to sleep"). Calling
+               _Sleep (A08A) with kSleepDemand directly returned at once on an
+               iBook G3 (OS 9.2.2) without sleeping. */
+            OSType finder = 'MACS';
+            AEAddressDesc target;
+            AppleEvent ae, aeReply;
+            OSErr err = AECreateDesc(typeApplSignature, &finder, sizeof finder, &target);
+            if (!err) err = AECreateAppleEvent('fndr', 'slep', &target, kAutoGenerateReturnID,
+                                               kAnyTransactionID, &ae);
+            if (!err) {
+                err = AESend(&ae, &aeReply, kAENoReply, kAENormalPriority, kAEDefaultTimeout, NULL, NULL);
+                AEDisposeDesc(&ae);
+            }
+            AEDisposeDesc(&target);
+            LogLine("sleep: Finder asked (%d)", err);
+            return;
+        }
         if (action == 4) {
             /* No WaitNextEvent between launch and quit: the new copy only runs
                after this process is gone, so it can bind the port. */
@@ -868,6 +888,8 @@ static const char *kHelp[] = {
     "AUTOSTART [ON [path]|OFF|NOW]  launch the project app when the Mac boots",
     "TIME [SET YYYY-MM-DD HH:MM:SS]  read/set the clock (local time, 1904-2040, no control panel limit)",
     "BOOTDEV [SET device]     read/set the Open Firmware boot-device (startup disk, e.g. hd:9,\\\\:tbxi)",
+    "BLESS [/Vol/Folder]      show/set the blessed System Folder of a volume (several systems on one volume)",
+    "SLEEP YES                put the Mac to sleep (Wake-on-LAN tests)",
     "LOG / VERSION / BEEP / EXIT",
     NULL};
 
@@ -1059,6 +1081,71 @@ void SiteCommand(const char *args, const char *cwd, ReplyFn reply, void *ctx, in
             snprintf(line, sizeof line, "200 %s", value);
         }
         reply(ctx, line);
+    } else if (!strcmp(verb, "BLESS")) {
+        /* The blessed folder of a volume (Finder info word 0, mirrored in word
+           3 like bless(8) does for OS 9 folders) is the System Folder that
+           volume boots; Open Firmware looks there for the tbxi file. With 8.6
+           and 9.x on one volume, blessing the other folder (and restarting)
+           switches systems - what System Picker does. Without a path: the
+           blessed folder of the startup volume. */
+        long bbox = 0;
+        if (Gestalt('bbox', &bbox) == noErr && (bbox & 1)) {
+            reply(ctx, "550 running in Classic: bless from OS X (bless -folder9)");
+            return;
+        }
+        HParamBlockRec vpb;
+        short vRef = 0;
+        long dirID = 0;
+        if (rest[0]) {
+            FSSpec spec, sys;
+            int isRoot, isDir = 0;
+            FInfo fi;
+            FsJoin(cwd, rest, path);
+            if (FsSpec(path, &spec, &isRoot) || isRoot || FsDirID(&spec, &dirID, &isDir) || !isDir) {
+                reply(ctx, "550 not a folder");
+                return;
+            }
+            if (FSMakeFSSpec(spec.vRefNum, dirID, "\pSystem", &sys) || FSpGetFInfo(&sys, &fi) ||
+                fi.fdType != 'zsys') {
+                reply(ctx, "550 no System file (type zsys) in that folder");
+                return;
+            }
+            vRef = spec.vRefNum;
+        } else {
+            FindFolder(kOnSystemDisk, kSystemFolderType, kDontCreateFolder, &vRef, &dirID);
+            dirID = 0; /* only show */
+        }
+        memset(&vpb, 0, sizeof vpb);
+        vpb.volumeParam.ioVRefNum = vRef;
+        OSErr err = PBHGetVInfoSync(&vpb);
+        if (!err && dirID) {
+            vpb.volumeParam.ioVFndrInfo[0] = dirID;
+            vpb.volumeParam.ioVFndrInfo[3] = dirID;
+            vpb.volumeParam.ioNamePtr = NULL;
+            err = PBSetVInfoSync(&vpb);
+            if (!err) err = FlushVol(NULL, vRef);
+            if (!err) err = PBHGetVInfoSync(&vpb);
+            if (!err) LogLine("blessed folder %ld on volume %d", dirID, vRef);
+        }
+        if (err) {
+            snprintf(line, sizeof line, "550 volume info error %d", err);
+        } else {
+            char blessed[PATH_MAX_LEN];
+            long b = vpb.volumeParam.ioVFndrInfo[0];
+            if (!b || FsSpecToPath(vRef, b, "\p", blessed)) strcpy(blessed, "(none)");
+            snprintf(line, sizeof line, "200 %s dirID=%ld", blessed, b);
+        }
+        reply(ctx, line);
+    } else if (!strcmp(verb, "SLEEP")) {
+        if (strcmp(rest, "YES")) { reply(ctx, "501 SLEEP YES"); return; }
+        long bbox = 0;
+        if (Gestalt('bbox', &bbox) == noErr && (bbox & 1)) {
+            reply(ctx, "550 running in Classic: sleep from OS X");
+            return;
+        }
+        gPendingAction = 5; /* after the reply went out */
+        gPendingTick = TickCount() + 60;
+        reply(ctx, "200 sleeping in 1 s");
     } else if (!strcmp(verb, "QUIET")) {
         long secs = atol(rest);
         gQuietUntil = TickCount() + (unsigned long)(secs > 0 ? secs : 0) * 60;

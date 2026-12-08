@@ -101,58 +101,133 @@ systems); move them out of the System Folder, best onto the desktop (the
 startup volume's `Desktop Folder`). The Mac then boots without asking, and
 double-clicking the alias mounts the volume when needed.
 
-**OS X 10.4 with Classic:** turn on "Remote Login" (sshd) in System
-Preferences, install an ssh key and add an `ssh` entry to the target
-(`"legacy": true`, the default, enables the old algorithms of 10.2–10.4).
-MacDbgAgent goes into the Startup Items of the OS 9 System Folder that
-Classic uses; the target also gets `"classic": true`:
+### Setting up Mac OS X 10.4 (with Classic)
+
+On OS X macdbg works through three channels: **ssh** (shell, crash logs,
+restart, startup disk), **VNC** (screenshots, mouse, keyboard on the whole
+screen) and **MacDbgAgent in Classic** (files, processes, launching
+programs, debug library for Classic programs). Once, on the Mac and on the
+Linux machine:
+
+1. **Fixed IP:** give the Mac's MAC address a fixed address in the router
+   (System Preferences → Network → Ethernet shows it). It then has the same
+   IP under OS 9 and OS X.
+2. **ssh:** System Preferences → Sharing → "Remote Login" on. On the Linux
+   machine create an RSA key (Tiger's OpenSSH has no ed25519) and copy it
+   over:
+   ```bash
+   ssh-keygen -t rsa -b 2048 -f ~/.ssh/id_rsa_ibook
+   ssh-copy-id -i ~/.ssh/id_rsa_ibook.pub -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa brk@192.168.0.3
+   ```
+   macdbg enables the old algorithms itself (`"legacy": true`, the default)
+   and keeps one connection per Mac open for 10 minutes (the key exchange
+   takes about 9 s on a G3).
+3. **VNC:** Sharing → "Apple Remote Desktop" on → Access Privileges →
+   "VNC viewers may control screen with password", set a password.
+   (`screencapture` from an ssh session cannot reach the screen on 10.4,
+   hence VNC.)
+4. **sudo without a password** for restart, startup disk and System
+   Folder. Open it from the Linux machine:
+   ```bash
+   ssh -t brk@192.168.0.3 sudo visudo
+   ```
+   In vim `G` (to the end), `o` (new line), type it, `Esc`, `:wq`. The line
+   must be the **last** one, otherwise `%admin ALL=(ALL) ALL` wins:
+   ```
+   brk ALL=(ALL) NOPASSWD: /sbin/shutdown, /usr/sbin/nvram, /usr/sbin/bless
+   ```
+5. **Unattended start-up:** System Preferences → Accounts → Login Options
+   → "Automatically log in as"; System Preferences → Classic → "Start
+   Classic when you log in"; Date & Time → "Set date & time automatically"
+   (an empty PRAM battery otherwise sets the clock to 1970).
+6. **Agent in Classic:** put MacDbgAgent into the Startup Items of the OS 9
+   System Folder that Classic uses (from OS 9 with `agent_deploy`, from OS X
+   e.g. in the Finder). Classic starts it at login.
+7. **Energy Saver:** on the power adapter "sleep: never" and under Options
+   "Wake for Ethernet network administrator access" (`pmset -g` shows
+   `sleep 0` and `womp 1`).
+8. **Add the target** to `~/.config/macdbg/targets.json`, passwords as
+   `${VAR}`:
+   ```json
+   "iBookG3-osx": {"os": "10.4.6", "host": "192.168.0.3", "classic": true,
+     "machine": "ibook-g3", "boot": {"volume": "OSX", "partition": 9},
+     "ssh": {"user": "brk", "identity": "~/.ssh/id_rsa_ibook"},
+     "agent": {"port": 2121, "password": ""},
+     "vnc": {"port": 5900, "password": "${IBOOK_VNC_PASSWORD}"},
+     "wol": {"mac": "00:03:93:d6:5f:ec", "broadcast": "192.168.0.255"}}
+   ```
+9. **Check:**
+   ```bash
+   macdbg status --target iBookG3-osx        # ssh and agent (auto update in Classic)
+   macdbg sysinfo --target iBookG3-osx       # machine=Classic
+   macdbg screenshot --target iBookG3-osx    # over VNC: the whole screen
+   macdbg shell --target iBookG3-osx --command "sw_vers"
+   ```
+
+In use:
+
+- With a `vnc` entry, `screenshot`, `click`, `key`, `type_text` use VNC
+  (the whole screen including Classic windows); `--via agent` uses the
+  agent (the Classic world only). Apple Remote Desktop reads Alt as Command
+  and Meta as Option; macdbg maps `--mods cmd`/`option`.
+- With `"classic": true`, `restart` restarts OS X over ssh;
+  `site --command "SHUTDOWN YES"` only quits Classic, and Classic is started
+  over ssh with `open "/System/Library/CoreServices/Classic Startup.app"`.
+- Sleep: not from the command line on 10.4 (`shutdown` has no `-s`), but
+  over VNC (Apple menu → Sleep); `wake` wakes it with a magic packet.
+
+### Macs with several systems
+
+A Mac with several systems (OS 9 + OS X, but also 8.6 + 9.2.2) gets **one
+target per system**. They all carry the same name in `machine`; `boot`
+says how to boot that system:
+
+| Field | Meaning |
+|---|---|
+| `machine` | same name for all targets of one Mac |
+| `boot.partition` | partition number of the volume (OS X `diskutil list`: `disk0s9` → 9; on OS 9 `startup_disk` shows its own, `…@0:10,\\:tbxi` → 10) |
+| `boot.volume` | name of the volume |
+| `boot.folder` | only when several systems share **one** volume: path of the System Folder on that volume; it is blessed before the restart (like System Picker) |
 
 ```json
-"iBookG3-osx": {"os": "10.4.6", "host": "192.168.0.3", "classic": true,
-  "ssh": {"user": "brk", "identity": "~/.ssh/id_rsa_ibook"},
-  "agent": {"port": 2121, "password": ""},
-  "vnc": {"port": 5900, "password": "${IBOOK_VNC_PASSWORD}"},
-  "boot": {"OS922": 10, "OSX": 9},
-  "wol": {"mac": "00:03:93:d6:5f:ec", "broadcast": "192.168.0.255"}}
+"iBookG3":     {"machine": "ibook-g3", "os": "9.2.2", "host": "192.168.0.3",
+                "agent": {"port": 2121}, "boot": {"volume": "OS922", "partition": 10}},
+"iBookG3-osx": {"machine": "ibook-g3", "os": "10.4.6", "host": "192.168.0.3", "classic": true,
+                "ssh": {...}, "agent": {...}, "boot": {"volume": "OSX", "partition": 9}},
+"g3-os86":     {"machine": "g3", "os": "8.6", "host": "192.168.0.70", "agent": {"port": 2121},
+                "boot": {"volume": "HD", "partition": 9, "folder": "System 8.6"}},
+"g3-os922":    {"machine": "g3", "os": "9.2.2", "host": "192.168.0.70", "agent": {"port": 2121},
+                "boot": {"volume": "HD", "partition": 9, "folder": "System Folder"}}
 ```
-
-- Files, processes and launching go through the agent in Classic, `shell`
-  and `osx_crashlogs` through ssh.
-- **Screenshots, mouse, keyboard:** over VNC when the target has a `vnc`
-  entry (Sharing → Apple Remote Desktop → Access Privileges → "VNC viewers
-  may control screen with password"). That shows and drives the whole OS X
-  screen including Classic windows. `--via agent` uses the agent instead
-  (Classic world only). Keys: Apple Remote Desktop reads Alt as Command and
-  Meta as Option; macdbg maps `--mods cmd` and `option` accordingly.
-- With `"classic": true`, `restart` restarts OS X over ssh
-  (`sudo shutdown`); `site --command "SHUTDOWN YES"` only quits Classic.
-- `sudo` without a password for restart and startup disk, added with
-  `sudo visudo` as the **last** line (otherwise `%admin ALL=(ALL) ALL` wins):
-  `brk ALL=(ALL) NOPASSWD: /sbin/shutdown, /usr/sbin/nvram`.
-- Sleep is not available from the command line on 10.4 (`shutdown` has no
-  `-s`), but works over VNC via Apple menu → Sleep.
-- Start Classic over ssh: `open "/System/Library/CoreServices/Classic Startup.app"`.
-- The key exchange takes about 8 s on a G3. macdbg therefore keeps one ssh
-  connection per Mac open for 10 minutes (`ControlMaster`); every further
-  command then takes under 0.1 s.
-- If the Mac gets different IP addresses under OS 9 and OS X (DHCP), it
-  needs two targets or a fixed address in the router.
-
-**Startup disk (OS 9 and OS X):** `startup_disk` shows or changes the Open
-Firmware boot device (`boot-device`), so the next restart boots the system
-you want. The target field `boot` maps volumes to their partition numbers
-(on OS X `diskutil list`: `disk0s9` → 9). On OS 9 it goes through the
-agent (`SITE BOOTDEV`, Name Registry, written to NVRAM), on OS X and from
-inside Classic over ssh (`sudo nvram`).
 
 ```bash
-macdbg startup_disk --target iBookG3                       # show
-macdbg startup_disk --target iBookG3 --volume OSX --restart true      # OS 9 → OS X
-macdbg startup_disk --target iBookG3-osx --volume OS922 --restart true  # OS X → OS 9
+macdbg systems --target iBookG3          # systems of this Mac and which one runs now
+macdbg boot_system --target iBookG3      # boot this system: switch, restart, wait
+macdbg startup_disk --target iBookG3-osx # only show the startup disk
+macdbg startup_disk --target iBookG3-osx --volume OS922 --restart true
 ```
 
-If something goes wrong: hold Option at power-on (choose the startup
-disk) or Command-Option-P-R (reset NVRAM).
+How macdbg handles the switch:
+
+- **Which system runs?** If the agent answers, `SITE INFO` decides:
+  `machine=Classic` → the target with `"classic": true`, otherwise the
+  native OS 9 target whose `os` matches the reported version (that is how
+  8.6 and 9.2.2 are told apart). If only ssh answers, OS X runs.
+- **Switching** always goes through the running system: on OS 9 through
+  the agent (`SITE BOOTDEV` writes the Open Firmware `boot-device` to NVRAM
+  through the Name Registry, `SITE BLESS` blesses a System Folder), on OS X
+  and in Classic over ssh (`sudo nvram boot-device=…`,
+  `sudo bless -folder9 … -use9`).
+- `boot_system` sets the startup disk and, if given, the System Folder,
+  restarts and waits until the wanted target answers (300 s by default).
+  If the target already runs, nothing happens. If nothing answers (asleep,
+  off) it stops with a hint; `wake` first.
+- The targets of one Mac share host and agent port; commands to a target
+  whose system is not running end up at the running one. Call `systems` or
+  `boot_system` first.
+
+If something goes wrong: hold Option at power-on (choose the startup disk)
+or Command-Option-P-R (reset NVRAM).
 
 ## Targets
 
@@ -433,7 +508,16 @@ VNC: screenshot (1 s), typing in TextEdit, Command-Q, click; sleep over
 VNC, `wake` (awake after 6.5 s, from sleep according to `system.log`);
 `startup_disk` both ways: OS 9 → OS X (the first attempt without the NVRAM
 flag booted OS 9 again), OS X → OS 9 through `sudo nvram` and back again,
-each time followed by Classic with the agent at login.
+each time followed by Classic with the agent at login; `systems` detects
+the running system, `boot_system` OS X → OS 9 (63 s until it answered) and
+OS 9 → OS X (42 s).
+On OS 9: `SITE BLESS` reads the System Folder and re-blesses the same one
+(two systems on one volume not tested, `bless -folder9` on OS X not
+tested). `SITE SLEEP` puts the iBook to sleep (through the Finder; calling
+`_Sleep` directly returned at once), but under OS 9 it wakes up by itself
+after seconds to a minute, without a magic packet. Wake-on-LAN on OS 9
+therefore cannot be checked; the network kept working after every
+wake-up.
 
 Status 0.3.8 (2026-12-07): 53 host unit tests pass. On the Power Mac G4
 and the iBook G3: autostart from Startup Items after a restart, the G4 60 min

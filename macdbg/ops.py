@@ -729,69 +729,6 @@ def op_flush(target=None):
         return a.site("FLUSH")
 
 
-def boot_device_for(current: str, partition: int) -> str:
-    """Same Open Firmware path as `current`, other partition:
-    'mac-io/ata-4@1f000/@0:10,\\\\:tbxi' + 9 -> '...@0:9,\\\\:tbxi'."""
-    import re
-    new, n = re.subn(r":\d+,", f":{partition},", current, count=1)
-    if not n:
-        raise OpError(f"boot-device {current!r} has no ':<partition>,' to change")
-    return new
-
-
-def _boot_partition(t, volume: str) -> int:
-    table = t.get("boot") or {}
-    if volume.isdigit():
-        return int(volume)
-    for name, part in table.items():
-        if name.lower() == volume.lower():
-            return int(part)
-    raise OpError(f"unknown startup volume {volume!r}: target field 'boot' maps volume names to "
-                  f"partition numbers (OS X: diskutil list, disk0s9 -> 9); known: {sorted(table)}")
-
-
-@op("control", "Show or choose the startup disk (Open Firmware boot-device), so the next restart "
-    "boots the right system. OS 9: agent (SITE BOOTDEV); OS X and Classic: ssh "
-    "(nvram, needs NOPASSWD for /usr/sbin/nvram). volume = name from the target field 'boot' "
-    "(volume -> partition) or a partition number; empty = only show. restart=true restarts "
-    "afterwards.", target=TARGET,
-    volume=Param(str, "", "volume name or partition number; empty = show"),
-    restart=Param(bool, False, "restart into it right away"))
-def op_startup_disk(target=None, volume="", restart=False):
-    t = _target(target)
-    use_ssh = _has(t, "ssh") and (t.get("classic") or not _has(t, "agent"))
-    if use_ssh:
-        s = ssh(t)
-        out = s.text("nvram boot-device").strip()
-        # "boot-device\t<value>"
-        current = out.split("\t", 1)[1].strip() if "\t" in out else ""
-        if not current:
-            raise OpError(f"nvram boot-device: {out}")
-    else:
-        with agent(t) as a:
-            current = a.site("BOOTDEV").strip()
-    result = {"boot_device": current, "via": "ssh" if use_ssh else "agent"}
-    if volume:
-        new = boot_device_for(current, _boot_partition(t, volume))
-        if use_ssh:
-            import shlex
-            reply = ssh(t).text(f"sudo -S -p '' nvram boot-device={shlex.quote(new)} </dev/null "
-                                f"&& nvram boot-device")
-            if new not in reply:
-                raise OpError(f"nvram did not take {new!r} (sudoers: NOPASSWD for /usr/sbin/nvram?): "
-                              f"{reply.strip()}")
-            check = new
-        else:
-            with agent(t) as a:
-                check = a.site(f"BOOTDEV SET {new}").strip()
-        if check != new:
-            raise OpError(f"boot-device is {check!r}, wanted {new!r}")
-        result.update(boot_device=check, was=current)
-    if restart:
-        result["restart"] = op_restart(target=t["id"], confirm="YES")
-    return result
-
-
 @op("control", "Restart or shut down the Mac (agent; ssh uses sudo shutdown, also for "
     "targets with 'classic': true, whose agent would only restart Classic).", target=TARGET,
     shutdown=Param(bool, False, "power off instead of restart"),
@@ -980,3 +917,4 @@ from . import ops_debug  # noqa: E402,F401  (debug channel, profiler, input repl
 from . import ops_test  # noqa: E402,F401  (scenarios, screen compare, state, matrix, video, power)
 from . import ops_autotest  # noqa: E402,F401  (the ports' in-app autotest scripts)
 from . import ops_playtest  # noqa: E402,F401  (playtest copies of the ports)
+from . import ops_boot  # noqa: E402,F401  (several systems per Mac: startup disk, boot_system)
