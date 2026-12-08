@@ -435,8 +435,9 @@ Screenshot, Classic beenden; ssh mit geteilter Verbindung (9 s für den
 ersten Befehl, danach 0,08 s), `shell`, `osx_crashlogs`, `restart` über
 ssh; VNC: Screenshot (1 s), TextEdit tippen, Befehl-Q, Klick; Ruhezustand
 über VNC, `wake` (wach nach 6,5 s, laut `system.log` aus dem Ruhezustand);
-`startup_disk` unter OS 9 → OS X gebootet (erster Versuch ohne NVRAM-Flag
-bootete wieder OS 9).
+`startup_disk` in beide Richtungen: OS 9 → OS X (erster Versuch ohne
+NVRAM-Flag bootete wieder OS 9), OS X → OS 9 über `sudo nvram` und wieder
+zurück, danach jeweils Classic mit Agent beim Anmelden.
 
 Stand 0.3.8 (2026-12-07): 53 Host-Unit-Tests grün. Auf Power Mac G4 und
 iBook G3: Autostart aus „Startobjekte“ nach Neustart, G4 60 min

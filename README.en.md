@@ -431,8 +431,9 @@ screenshot, quitting Classic; ssh with a shared connection (9 s for the
 first command, then 0.08 s), `shell`, `osx_crashlogs`, `restart` over ssh;
 VNC: screenshot (1 s), typing in TextEdit, Command-Q, click; sleep over
 VNC, `wake` (awake after 6.5 s, from sleep according to `system.log`);
-`startup_disk` on OS 9 → booted OS X (the first attempt without the NVRAM
-flag booted OS 9 again).
+`startup_disk` both ways: OS 9 → OS X (the first attempt without the NVRAM
+flag booted OS 9 again), OS X → OS 9 through `sudo nvram` and back again,
+each time followed by Classic with the agent at login.
 
 Status 0.3.8 (2026-12-07): 53 host unit tests pass. On the Power Mac G4
 and the iBook G3: autostart from Startup Items after a restart, the G4 60 min
