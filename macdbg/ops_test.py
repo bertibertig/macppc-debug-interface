@@ -17,7 +17,7 @@ import threading
 import time
 import urllib.request
 
-from . import config, image, jobs, runs, update
+from . import config, image, jobs, runs, update, wol
 from . import ops_debug as dbg
 from .ops import REQUIRED, TARGET, OpError, Param, _has, _target, agent, op
 from .ops_projects import (PROJECT, _auto_update, _collect_logs, _project, _rpath, crash_info,
@@ -377,6 +377,54 @@ def op_power(target=None, action="cycle", confirm=""):
         raise OpError("pass confirm=YES (hard power-off can damage open files)")
     t = _target(target)
     return power_cycle(t) if action == "cycle" else {"power": power(t, action)}
+
+
+def _reachable(t) -> list[str]:
+    """Which of the target's services answer right now."""
+    from .ops import _port_open
+    found = []
+    if _has(t, "agent") and _port_open(t["host"], t["agent"].get("port", 2121)):
+        found.append("agent")
+    if _has(t, "ssh") and _port_open(t["ssh"].get("host", t["host"]), t["ssh"].get("port", 22)):
+        found.append("ssh")
+    if _has(t, "ftp") and _port_open(t["host"], t["ftp"].get("port", 21)):
+        found.append("ftp")
+    return found
+
+
+@op("test", "Wake a sleeping Mac with a Wake-on-LAN magic packet (target entry 'wol': mac, "
+    "optional broadcast/port, relay URL of tools/wol-relay or command) and wait until the "
+    "agent or ssh answers. Only wakes from sleep; most PowerPC Macs ignore it when off.",
+    target=TARGET, wait=Param(int, 90, "seconds to wait for the Mac (0 = just send)"))
+def op_wake(target=None, wait=90):
+    t = _target(target)
+    cfg = t.get("wol")
+    if not isinstance(cfg, dict) or not cfg.get("mac"):
+        raise OpError(f"target {t['id']} has no 'wol' entry with a 'mac'")
+    before = _reachable(t)
+    try:
+        reply = wol.send(cfg, cwd=update.REPO)
+    except (OSError, ValueError, RuntimeError) as err:
+        raise OpError(f"wake failed: {err}") from err
+    out = {"wol": reply, "was_up": before}
+    if wait <= 0:
+        return out
+    start = time.time()
+    resend = start + 20
+    while time.time() - start < wait:
+        up = _reachable(t)
+        if up:
+            out.update(up=up, seconds=round(time.time() - start, 1))
+            return out
+        time.sleep(2)
+        if time.time() >= resend:  # a NIC still settling into sleep can miss the first
+            resend += 20
+            wol.send(cfg, cwd=update.REPO)
+    out.update(up=[], seconds=wait,
+               hint="no answer: is 'wake for network access' on (OS X: pmset -g shows womp 1)? "
+                    "Off/hibernating Macs, many PowerBooks on battery and routed networks "
+                    "(use a relay) are not reached.")
+    return out
 
 
 # ----------------------------------------------------------------------------------

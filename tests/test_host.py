@@ -206,3 +206,64 @@ class AutotestHelpersTest(unittest.TestCase):
         self.assertEqual((width, height), (3, 2))
         self.assertEqual(out[0], bytes([0, 0, 255] * 3))   # top row: blue
         self.assertEqual(out[1], bytes([255, 0, 0] * 3))   # bottom row: red
+
+
+class WakeOnLanTest(unittest.TestCase):
+    def test_magic_packet(self):
+        from macdbg import wol
+        packet = wol.magic_packet("00:03:93:d6:5f:ec")
+        self.assertEqual(len(packet), 102)
+        self.assertEqual(packet[:6], b"\xff" * 6)
+        self.assertEqual(packet[6:12], bytes.fromhex("000393d65fec"))
+        self.assertEqual(packet[-6:], bytes.fromhex("000393d65fec"))
+        with self.assertRaises(ValueError):
+            wol.magic_packet("00:03:93")
+
+    def test_direct_and_relay(self):
+        import importlib.util
+        from http.server import ThreadingHTTPServer
+        from macdbg import wol
+        recv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        recv.bind(("127.0.0.1", 0))
+        recv.settimeout(5)
+        port = recv.getsockname()[1]
+        self.addCleanup(recv.close)
+        wol.send({"mac": "00-03-93-D6-5F-EC", "broadcast": "127.0.0.1", "port": port})
+        self.assertEqual(recv.recvfrom(200)[0], wol.magic_packet("000393d65fec"))
+        path = os.path.join(os.path.dirname(__file__), "..", "tools", "wol-relay", "wolrelay.py")
+        spec = importlib.util.spec_from_file_location("wolrelay", path)
+        relay = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(relay)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), relay.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+        reply = wol.send({"mac": "00:03:93:d6:5f:ec", "broadcast": "127.0.0.1", "port": port,
+                          "relay": url})
+        self.assertIn("relay: magic packet", reply)
+        self.assertEqual(recv.recvfrom(200)[0], wol.magic_packet("000393d65fec"))
+
+
+class StartupDiskTest(unittest.TestCase):
+    def test_boot_device_partition(self):
+        from macdbg.ops import OpError, boot_device_for
+        self.assertEqual(boot_device_for(r"mac-io/ata-4@1f000/@0:10,\\:tbxi", 9),
+                         r"mac-io/ata-4@1f000/@0:9,\\:tbxi")
+        self.assertEqual(boot_device_for(r"hd:9,\\:tbxi", 10), r"hd:10,\\:tbxi")
+        with self.assertRaises(OpError):
+            boot_device_for("enet:bootp", 9)
+
+
+class VNCTest(unittest.TestCase):
+    def test_des_vector(self):
+        from macdbg.vnc import des_encrypt
+        self.assertEqual(des_encrypt(bytes.fromhex("133457799BBCDFF1"), bytes.fromhex("0123456789ABCDEF")).hex(),
+                         "85e813540f0ab405")
+
+    def test_keys(self):
+        from macdbg.vnc import VNCError, keysym
+        self.assertEqual(keysym("q"), ord("q"))
+        self.assertEqual(keysym("cmd"), 0xFFE9)     # ARD: Alt_L = Command
+        self.assertEqual(keysym("option"), 0xFFE7)  # ARD: Meta_L = Option
+        with self.assertRaises(VNCError):
+            keysym("nosuchkey")

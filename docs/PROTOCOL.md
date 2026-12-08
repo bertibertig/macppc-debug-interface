@@ -56,6 +56,7 @@ ABOR STAT HELP SITE`. Kein aktiver Modus (`PORT` → 502).
 | `SITE PROJECT dir<TAB>app<TAB>name` | Projekt wählen (in `MacDbgAgent Prefs` gespeichert); `dir` = Agent-Pfad, `-` = Agent-Ordner |
 | `SITE PREF key wert` | eine Einstellung ändern und speichern: `pasv_low pasv_high password idle_sleep launchappl_port launchappl_takeover autostart autostart_delay autostart_path keep_awake` (`keep_awake 1`, Standard: Mac bleibt wach, solange der Agent läuft; der Bildschirm darf schlafen) |
 | `SITE AUTOSTART [ON [pfad]\|OFF\|NOW]` | `autostart=on\|off delay=s path=…` — App beim Hochfahren starten (Standard: Projekt-App), `NOW` startet sie sofort |
+| `SITE BOOTDEV [SET device]` | Open-Firmware-`boot-device` (Startvolume) lesen/setzen, z. B. `mac-io/ata-4@1f000/@0:9,\\:tbxi`; schreibt ins NVRAM (Name Registry, `kRegPropertyValueIsSavedToNVRAM`); in Classic `550` |
 | `SITE TIME [SET YYYY-MM-DD HH:MM:SS]` | `YYYY-MM-DD HH:MM:SS secs=N` — Uhr lesen/stellen (Ortszeit, 1904–2040, `SetDateTime`; umgeht die Jahresgrenze des Kontrollfelds) |
 | `SITE DBG …` | Debug-Bereich, siehe unten |
 | `SITE REC START\|STOP\|DUMP [ab]` | Eingaben aufnehmen, siehe unten |

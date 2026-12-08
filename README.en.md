@@ -5,7 +5,9 @@
 Test, debug, remote-control, commit and transfer files for game and
 application ports on PowerPC Macs running **Classic Mac OS (8.6 – 9.2.2)** —
 from a Linux machine, via CLI, TUI or as an **MCP server** for Claude Code.
-Support for **Mac OS X up to 10.4** is a goal (see "Supported systems").
+**Mac OS X 10.4 with the Classic environment** runs on an iBook G3 (ssh,
+VNC and the agent in Classic); for native OS X programs only the debug
+library is missing (see "Supported systems").
 
 ## Supported systems
 
@@ -13,18 +15,17 @@ Support for **Mac OS X up to 10.4** is a goal (see "Supported systems").
 |---|---|---|
 | Mac OS 9.2.2 (PowerPC) | **supported** — fully tested in QEMU; on a PowerBook G3 (Lombard) files, processes, screenshots, clock, agent update and autostart after a restart were checked, on a Power Mac G4 Sawtooth and an iBook G3 (750FX) files and agent update | MacDbgAgent |
 | Mac OS 8.6 – 9.2.1 (PowerPC) | should work (same APIs, Open Transport required), **not tested** | MacDbgAgent |
-| Mac OS X 10.0 – 10.4 (PowerPC) | **not supported yet — a goal.** An ssh backend (shell, processes, files, screenshots, crash logs) exists but has never been tested against a real OS X. Agent features (debug library, input, recording, profiler) are not available there. | ssh (planned: Carbon build of the agent) |
-| Classic environment under OS X ≤ 10.4 | not tested | MacDbgAgent |
+| Mac OS X 10.4 (PowerPC) | **supported** (without the debug library for native programs) — checked on an iBook G3 (10.4.6): shell, crash logs, restart, startup disk over ssh; screenshots, mouse and keyboard over VNC (Apple Remote Desktop); sleep + Wake-on-LAN. On 10.4 `screencapture` from an ssh session cannot reach the screen, hence VNC. Files over ssh not tested, 10.0 – 10.3 not tested. | ssh + VNC (planned: Carbon build of the agent) |
+| Classic environment under OS X 10.4 | **supported** — checked on an iBook G3 (10.4.6): agent as a startup item (6 Classic starts), files, processes, launching and quitting programs, keyboard, mouse, screenshots (they show the Classic world), agent update, quitting Classic | MacDbgAgent + ssh |
 | 68k Macs | not supported (the agent is PowerPC-only) | — |
 
 Host: Linux with Python ≥ 3.10 (no other dependencies). Building the agent
 and your own ports needs [Retro68](https://github.com/autc04/Retro68); if
 you only use the ready-made `.bin` from the release, you don't need it.
 
-**Goals for OS X:** test the ssh backend against 10.4 Tiger (and 10.2/10.3
-with legacy algorithms), transfer and start builds over ssh, collect logs
-and crash reports; after that a Carbon build of MacDbgAgent, so the debug
-library, input and screenshots also work natively on OS X.
+**Goals for OS X:** test 10.2/10.3; a Carbon build of MacDbgAgent as a
+login item, so screenshots, input and the debug library also work for
+native OS X programs.
 
 | Part | What |
 |---|---|
@@ -100,9 +101,58 @@ systems); move them out of the System Folder, best onto the desktop (the
 startup volume's `Desktop Folder`). The Mac then boots without asking, and
 double-clicking the alias mounts the volume when needed.
 
-OS X 10.x (not tested yet, see above): turn on "Remote Login" (sshd), add
-an `ssh` entry to the target (`"legacy": true` for the old algorithms of
-10.2–10.4).
+**OS X 10.4 with Classic:** turn on "Remote Login" (sshd) in System
+Preferences, install an ssh key and add an `ssh` entry to the target
+(`"legacy": true`, the default, enables the old algorithms of 10.2–10.4).
+MacDbgAgent goes into the Startup Items of the OS 9 System Folder that
+Classic uses; the target also gets `"classic": true`:
+
+```json
+"iBookG3-osx": {"os": "10.4.6", "host": "192.168.0.3", "classic": true,
+  "ssh": {"user": "brk", "identity": "~/.ssh/id_rsa_ibook"},
+  "agent": {"port": 2121, "password": ""},
+  "vnc": {"port": 5900, "password": "${IBOOK_VNC_PASSWORD}"},
+  "boot": {"OS922": 10, "OSX": 9},
+  "wol": {"mac": "00:03:93:d6:5f:ec", "broadcast": "192.168.0.255"}}
+```
+
+- Files, processes and launching go through the agent in Classic, `shell`
+  and `osx_crashlogs` through ssh.
+- **Screenshots, mouse, keyboard:** over VNC when the target has a `vnc`
+  entry (Sharing → Apple Remote Desktop → Access Privileges → "VNC viewers
+  may control screen with password"). That shows and drives the whole OS X
+  screen including Classic windows. `--via agent` uses the agent instead
+  (Classic world only). Keys: Apple Remote Desktop reads Alt as Command and
+  Meta as Option; macdbg maps `--mods cmd` and `option` accordingly.
+- With `"classic": true`, `restart` restarts OS X over ssh
+  (`sudo shutdown`); `site --command "SHUTDOWN YES"` only quits Classic.
+- `sudo` without a password for restart and startup disk, added with
+  `sudo visudo` as the **last** line (otherwise `%admin ALL=(ALL) ALL` wins):
+  `brk ALL=(ALL) NOPASSWD: /sbin/shutdown, /usr/sbin/nvram`.
+- Sleep is not available from the command line on 10.4 (`shutdown` has no
+  `-s`), but works over VNC via Apple menu → Sleep.
+- Start Classic over ssh: `open "/System/Library/CoreServices/Classic Startup.app"`.
+- The key exchange takes about 8 s on a G3. macdbg therefore keeps one ssh
+  connection per Mac open for 10 minutes (`ControlMaster`); every further
+  command then takes under 0.1 s.
+- If the Mac gets different IP addresses under OS 9 and OS X (DHCP), it
+  needs two targets or a fixed address in the router.
+
+**Startup disk (OS 9 and OS X):** `startup_disk` shows or changes the Open
+Firmware boot device (`boot-device`), so the next restart boots the system
+you want. The target field `boot` maps volumes to their partition numbers
+(on OS X `diskutil list`: `disk0s9` → 9). On OS 9 it goes through the
+agent (`SITE BOOTDEV`, Name Registry, written to NVRAM), on OS X and from
+inside Classic over ssh (`sudo nvram`).
+
+```bash
+macdbg startup_disk --target iBookG3                       # show
+macdbg startup_disk --target iBookG3 --volume OSX --restart true      # OS 9 → OS X
+macdbg startup_disk --target iBookG3-osx --volume OS922 --restart true  # OS X → OS 9
+```
+
+If something goes wrong: hold Option at power-on (choose the startup
+disk) or Command-Option-P-R (reset NVRAM).
 
 ## Targets
 
@@ -182,7 +232,28 @@ macdbg project_matrix                # the same on several Macs in parallel (pro
 macdbg project_autotest --script tests/autotest/smoke.txt   # the ports' in-app autotest (see below)
 macdbg video_start / video_stop      # recording via ffmpeg (target field video, e.g. a capture card)
 macdbg power --action cycle --confirm YES   # smart plug (shelly/tasmota) or command
+macdbg wake                          # Wake-on-LAN from sleep (target field wol)
 ```
+
+**Wake-on-LAN:** `wake` sends a magic packet to the MAC address from the
+target field `wol` and waits until the agent or ssh answers (a new packet
+every 20 s). It only wakes from **sleep**; PowerPC Macs that are switched
+off mostly don't react. On OS X, "Wake for Ethernet network administrator
+access" must be on (`pmset -g` shows `womp 1`). A magic packet is a
+broadcast and does not cross routers. If the host is not in the Macs' LAN,
+a relay inside the LAN sends it, for example a container on the unraid
+server (`tools/wol-relay`, Python standard library only):
+
+```bash
+docker build -t macdbg-wol-relay tools/wol-relay
+docker run -d --name macdbg-wol-relay --network host --restart unless-stopped \
+  -e WOL_ALLOW=00:03:93:d6:5f:ec macdbg-wol-relay
+```
+
+`--network host` is needed, otherwise the broadcast stays inside Docker's
+bridge. The target then gets `"wol": {"mac": "…", "relay": "http://unraid:9009"}`;
+instead of the relay a command works too, e.g.
+`"command": "ssh root@unraid ether-wake -i br0 {mac}"`.
 
 **Scenario** (`macdbg scenario_new --name smoke` creates a skeleton):
 
@@ -351,6 +422,17 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU with the agent (ports 12121, 21
 ```bash
 python3 -m unittest discover tests
 ```
+
+Status after 0.3.8 (2026-12-08): 60 host unit tests pass. iBook G3 on
+OS X 10.4.6: agent as a startup item in Classic (6 Classic starts by hand,
+plus Classic at login after an OS X restart), auto update in Classic,
+files, `ps`, launching SimpleText, typing text, clicking "Don't Save",
+screenshot, quitting Classic; ssh with a shared connection (9 s for the
+first command, then 0.08 s), `shell`, `osx_crashlogs`, `restart` over ssh;
+VNC: screenshot (1 s), typing in TextEdit, Command-Q, click; sleep over
+VNC, `wake` (awake after 6.5 s, from sleep according to `system.log`);
+`startup_disk` on OS 9 → booted OS X (the first attempt without the NVRAM
+flag booted OS 9 again).
 
 Status 0.3.8 (2026-12-07): 53 host unit tests pass. On the Power Mac G4
 and the iBook G3: autostart from Startup Items after a restart, the G4 60 min

@@ -24,6 +24,7 @@
 #include <Aliases.h>
 #include <Folders.h>
 #include <Finder.h>
+#include <NameRegistry.h>
 
 /* deferred actions (run after the reply went out) */
 static int gPendingAction; /* 1 restart, 2 shutdown, 3 quit agent, 4 start update + quit */
@@ -866,6 +867,7 @@ static const char *kHelp[] = {
     "PREF key value  change a setting (MacDbgAgent Prefs)",
     "AUTOSTART [ON [path]|OFF|NOW]  launch the project app when the Mac boots",
     "TIME [SET YYYY-MM-DD HH:MM:SS]  read/set the clock (local time, 1904-2040, no control panel limit)",
+    "BOOTDEV [SET device]     read/set the Open Firmware boot-device (startup disk, e.g. hd:9,\\\\:tbxi)",
     "LOG / VERSION / BEEP / EXIT",
     NULL};
 
@@ -1001,6 +1003,61 @@ void SiteCommand(const char *args, const char *cwd, ReplyFn reply, void *ctx, in
         SecondsToDate(secs, &d);
         snprintf(line, sizeof line, "200 %04d-%02d-%02d %02d:%02d:%02d secs=%lu", d.year, d.month, d.day,
                  d.hour, d.minute, d.second, secs);
+        reply(ctx, line);
+    } else if (!strcmp(verb, "BOOTDEV")) {
+        /* The startup disk is the Open Firmware variable boot-device, which the
+           Name Registry shows as a property of Devices:device-tree:options; the
+           Startup Disk control panel sets it the same way. RegistryPropertySet
+           alone changes only the copy in memory (checked on an iBook G3: the
+           Mac booted the old disk); RegistryPropertySetMod with
+           kRegPropertyValueIsSavedToNVRAM writes it to NVRAM. "hd:10,\\:tbxi" boots partition 10 of the internal disk (OS X
+           calls it disk0s10). Refused in Classic: its device tree is not the
+           Mac's (use nvram boot-device in OS X there). */
+        long bbox = 0;
+        if (Gestalt('bbox', &bbox) == noErr && (bbox & 1)) {
+            reply(ctx, "550 running in Classic: set the startup disk from OS X (nvram boot-device)");
+            return;
+        }
+        RegEntryID options;
+        char value[256];
+        RegPropertyValueSize size = 0;
+        RegistryEntryIDInit(&options);
+        OSStatus err = RegistryCStrEntryLookup(NULL, "Devices:device-tree:options", &options);
+        if (!err && !strncasecmp(rest, "SET", 3)) {
+            const char *dev = rest + 3;
+            while (*dev == ' ') dev++;
+            if (!*dev || strlen(dev) >= sizeof value - 1 || strchr(dev, ' ')) {
+                RegistryEntryIDDispose(&options);
+                reply(ctx, "501 BOOTDEV SET device (no spaces), e.g. hd:9,\\\\:tbxi");
+                return;
+            }
+            err = RegistryPropertySet(&options, "boot-device", dev, strlen(dev) + 1);
+            if (!err) {
+                /* Set alone only changes the copy in memory; marking the property
+                   non-volatile (again) is what writes it through to NVRAM. */
+                RegPropertyModifiers mods = 0;
+                RegistryPropertyGetMod(&options, "boot-device", &mods);
+                err = RegistryPropertySetMod(&options, "boot-device", mods | kRegPropertyValueIsSavedToNVRAM);
+                LogLine("boot-device modifiers 0x%lx -> NVRAM (%ld)", (unsigned long)mods, (long)err);
+            }
+            if (err) {
+                RegistryEntryIDDispose(&options);
+                snprintf(line, sizeof line, "550 RegistryPropertySet error %ld", (long)err);
+                reply(ctx, line);
+                return;
+            }
+            LogLine("boot-device set to %s", dev);
+        }
+        if (!err) err = RegistryPropertyGetSize(&options, "boot-device", &size);
+        if (!err && size >= sizeof value) err = -1;
+        if (!err) err = RegistryPropertyGet(&options, "boot-device", value, &size);
+        RegistryEntryIDDispose(&options);
+        if (err) {
+            snprintf(line, sizeof line, "550 boot-device not readable (%ld)", (long)err);
+        } else {
+            value[size] = 0;
+            snprintf(line, sizeof line, "200 %s", value);
+        }
         reply(ctx, line);
     } else if (!strcmp(verb, "QUIET")) {
         long secs = atol(rest);

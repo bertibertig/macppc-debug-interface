@@ -110,6 +110,39 @@ def ssh(t) -> SSHTarget:
                      s.get("legacy", True), s.get("identity", ""), s.get("options"))
 
 
+def vnc(t):
+    """VNC connection (target entry 'vnc': port, password)."""
+    from .vnc import VNC, VNCError
+    if not _has(t, "vnc"):
+        raise OpError(f"target {t['id']} has no 'vnc' entry")
+    v = t["vnc"]
+    try:
+        return VNC(v.get("host", t["host"]), v.get("port", 5900), v.get("password", ""))
+    except (OSError, VNCError) as err:
+        raise OpError(f"VNC: {err}") from err
+
+
+VIA = Param(str, "auto", "auto, agent or vnc: auto takes VNC when the target has a 'vnc' entry "
+            "and its agent is missing or only sees Classic ('classic': true), else the agent",
+            ["auto", "agent", "vnc"])
+
+
+def _use_vnc(t, via: str) -> bool:
+    if via == "vnc":
+        return True
+    if via == "agent":
+        return False
+    return _has(t, "vnc") and (not _has(t, "agent") or bool(t.get("classic")))
+
+
+# Mac virtual key codes -> VNC key names, for op_key on VNC targets
+_VK_NAMES = {36: "return", 76: "enter", 48: "tab", 49: "space", 51: "backspace", 53: "escape",
+             117: "delete", 115: "home", 119: "end", 116: "pageup", 121: "pagedown",
+             123: "left", 124: "right", 125: "down", 126: "up",
+             122: "f1", 120: "f2", 99: "f3", 118: "f4", 96: "f5", 97: "f6", 98: "f7", 100: "f8",
+             101: "f9", 109: "f10", 103: "f11", 111: "f12"}
+
+
 def files(t):
     """Best file backend: agent, then classic FTP (Rumpus/ftpd)."""
     if _has(t, "agent"):
@@ -564,14 +597,20 @@ def op_sysinfo(target=None):
     return ssh(t).info()
 
 
-@op("debug", "Screenshot of the main screen as PNG (agent framebuffer or OS X screencapture).",
-    target=TARGET, local=Param(str, None, "PNG path (default: .macdbg/shots/<time>.png)"))
-def op_screenshot(target=None, local=None):
+@op("debug", "Screenshot of the main screen as PNG (agent framebuffer, VNC or OS X "
+    "screencapture). On OS X with Classic the agent only sees the Classic world, VNC the whole "
+    "screen.", target=TARGET, local=Param(str, None, "PNG path (default: .macdbg/shots/<time>.png)"),
+    via=VIA)
+def op_screenshot(target=None, local=None, via="auto"):
     t = _target(target)
     local = local or os.path.join(runs.project_dir(), ".macdbg", "shots",
                                   f"{t['id']}-{time.strftime('%Y%m%d-%H%M%S')}.png")
     os.makedirs(os.path.dirname(os.path.abspath(local)), exist_ok=True)
-    if _has(t, "agent"):
+    if _use_vnc(t, via):
+        with vnc(t) as v:
+            width, height, rows = v.screenshot()
+        image.write_png(local, width, height, rows)
+    elif _has(t, "agent"):
         with agent(t) as a:
             remote = a.site("SHOT").strip().split(" ", 1)[1]
             saved_root, a.root = a.root, ""
@@ -615,39 +654,71 @@ def op_agent_log(target=None):
         return a.site("LOG")
 
 
-@op("control", "Move the mouse pointer (agent).", target=TARGET, x=Param(int, REQUIRED, ""),
-    y=Param(int, REQUIRED, ""))
-def op_mouse(target=None, x=0, y=0):
-    with agent(_target(target)) as a:
+@op("control", "Move the mouse pointer (agent or VNC).", target=TARGET,
+    x=Param(int, REQUIRED, ""), y=Param(int, REQUIRED, ""), via=VIA)
+def op_mouse(target=None, x=0, y=0, via="auto"):
+    t = _target(target)
+    if _use_vnc(t, via):
+        with vnc(t) as v:
+            v.pointer(x, y, 0)
+        return "OK (vnc)"
+    with agent(t) as a:
         return a.site(f"MOUSE {x} {y}")
 
 
-@op("control", "Click at x,y (agent); ticks = how long the button stays down; count=2 "
+@op("control", "Click at x,y (agent or VNC); ticks = how long the button stays down; count=2 "
     "double-clicks.", target=TARGET, x=Param(int, REQUIRED, ""), y=Param(int, REQUIRED, ""),
-    ticks=Param(int, 6, "1/60 s"), count=Param(int, 1, "number of clicks"))
-def op_click(target=None, x=0, y=0, ticks=6, count=1):
-    with agent(_target(target)) as a:
+    ticks=Param(int, 6, "1/60 s"), count=Param(int, 1, "number of clicks"), via=VIA)
+def op_click(target=None, x=0, y=0, ticks=6, count=1, via="auto"):
+    t = _target(target)
+    if _use_vnc(t, via):
+        with vnc(t) as v:
+            v.click(x, y, max(1, count), hold=ticks / 60)
+        return "OK (vnc)"
+    with agent(t) as a:
         return a.site(f"CLICK {x} {y} {ticks} {max(1, count)}")
 
 
 @op("control", "Press a key (agent). code = Mac virtual key code (e.g. 36 Return, 53 Esc, "
     "49 Space, 123-126 arrows); char = character; mods = cmd,shift,option,control.",
     target=TARGET, code=Param(int, REQUIRED, "virtual key code"), char=Param(str, "", "character"),
-    mods=Param(str, "", "comma list"), hold=Param(str, "", "down or up to hold/release only"))
-def op_key(target=None, code=0, char="", mods="", hold=""):
+    mods=Param(str, "", "comma list"), hold=Param(str, "", "down or up to hold/release only"),
+    via=VIA)
+def op_key(target=None, code=0, char="", mods="", hold="", via="auto"):
+    t = _target(target)
+    mod_list = [m.strip().lower() for m in mods.split(",") if m.strip()]
+    if _use_vnc(t, via):
+        from .vnc import VNCError, keysym
+        name = char or _VK_NAMES.get(code)
+        if not name:
+            raise OpError(f"key code {code} has no VNC mapping: pass char= instead")
+        try:
+            with vnc(t) as v:
+                if hold:
+                    v.key_event(keysym(name), hold.lower() == "down")
+                else:
+                    v.key(name, tuple(mod_list))
+        except VNCError as err:
+            raise OpError(str(err)) from err
+        return "OK (vnc)"
     bits = {"cmd": 0x100, "shift": 0x200, "caps": 0x400, "option": 0x800, "control": 0x1000}
-    value = sum(bits.get(m.strip().lower(), 0) for m in mods.split(",") if m.strip())
+    value = sum(bits.get(m, 0) for m in mod_list)
     char_code = ord(char.encode("mac_roman")[:1]) if char else 0
-    with agent(_target(target)) as a:
+    with agent(t) as a:
         if hold:
             return a.site(f"KEY{hold.upper()} {code}")
         return a.site(f"KEY {code} {char_code} {value}")
 
 
-@op("control", "Type text into the front app (agent; key events per character).", target=TARGET,
-    text=Param(str, REQUIRED, "text"))
-def op_type_text(target=None, text=""):
-    with agent(_target(target)) as a:
+@op("control", "Type text into the front app (agent or VNC; key events per character).",
+    target=TARGET, text=Param(str, REQUIRED, "text"), via=VIA)
+def op_type_text(target=None, text="", via="auto"):
+    t = _target(target)
+    if _use_vnc(t, via):
+        with vnc(t) as v:
+            v.type_text(text)
+        return "OK (vnc)"
+    with agent(t) as a:
         return a.site(f"TYPE {text}")
 
 
@@ -658,17 +729,83 @@ def op_flush(target=None):
         return a.site("FLUSH")
 
 
-@op("control", "Restart or shut down the Mac (agent; ssh uses sudo shutdown).", target=TARGET,
+def boot_device_for(current: str, partition: int) -> str:
+    """Same Open Firmware path as `current`, other partition:
+    'mac-io/ata-4@1f000/@0:10,\\\\:tbxi' + 9 -> '...@0:9,\\\\:tbxi'."""
+    import re
+    new, n = re.subn(r":\d+,", f":{partition},", current, count=1)
+    if not n:
+        raise OpError(f"boot-device {current!r} has no ':<partition>,' to change")
+    return new
+
+
+def _boot_partition(t, volume: str) -> int:
+    table = t.get("boot") or {}
+    if volume.isdigit():
+        return int(volume)
+    for name, part in table.items():
+        if name.lower() == volume.lower():
+            return int(part)
+    raise OpError(f"unknown startup volume {volume!r}: target field 'boot' maps volume names to "
+                  f"partition numbers (OS X: diskutil list, disk0s9 -> 9); known: {sorted(table)}")
+
+
+@op("control", "Show or choose the startup disk (Open Firmware boot-device), so the next restart "
+    "boots the right system. OS 9: agent (SITE BOOTDEV); OS X and Classic: ssh "
+    "(nvram, needs NOPASSWD for /usr/sbin/nvram). volume = name from the target field 'boot' "
+    "(volume -> partition) or a partition number; empty = only show. restart=true restarts "
+    "afterwards.", target=TARGET,
+    volume=Param(str, "", "volume name or partition number; empty = show"),
+    restart=Param(bool, False, "restart into it right away"))
+def op_startup_disk(target=None, volume="", restart=False):
+    t = _target(target)
+    use_ssh = _has(t, "ssh") and (t.get("classic") or not _has(t, "agent"))
+    if use_ssh:
+        s = ssh(t)
+        out = s.text("nvram boot-device").strip()
+        # "boot-device\t<value>"
+        current = out.split("\t", 1)[1].strip() if "\t" in out else ""
+        if not current:
+            raise OpError(f"nvram boot-device: {out}")
+    else:
+        with agent(t) as a:
+            current = a.site("BOOTDEV").strip()
+    result = {"boot_device": current, "via": "ssh" if use_ssh else "agent"}
+    if volume:
+        new = boot_device_for(current, _boot_partition(t, volume))
+        if use_ssh:
+            import shlex
+            reply = ssh(t).text(f"sudo -S -p '' nvram boot-device={shlex.quote(new)} </dev/null "
+                                f"&& nvram boot-device")
+            if new not in reply:
+                raise OpError(f"nvram did not take {new!r} (sudoers: NOPASSWD for /usr/sbin/nvram?): "
+                              f"{reply.strip()}")
+            check = new
+        else:
+            with agent(t) as a:
+                check = a.site(f"BOOTDEV SET {new}").strip()
+        if check != new:
+            raise OpError(f"boot-device is {check!r}, wanted {new!r}")
+        result.update(boot_device=check, was=current)
+    if restart:
+        result["restart"] = op_restart(target=t["id"], confirm="YES")
+    return result
+
+
+@op("control", "Restart or shut down the Mac (agent; ssh uses sudo shutdown, also for "
+    "targets with 'classic': true, whose agent would only restart Classic).", target=TARGET,
     shutdown=Param(bool, False, "power off instead of restart"),
     confirm=Param(str, REQUIRED, "must be YES"))
 def op_restart(target=None, shutdown=False, confirm=""):
     if confirm != "YES":
         raise OpError("pass confirm=YES")
     t = _target(target)
-    if _has(t, "agent"):
+    # an agent in the Classic environment would only restart/quit Classic
+    if _has(t, "agent") and not (t.get("classic") and _has(t, "ssh")):
         with agent(t) as a:
             return a.site(f"{'SHUTDOWN' if shutdown else 'RESTART'} YES")
-    return ssh(t).text(f"sudo -n shutdown {'-h' if shutdown else '-r'} now")
+    # Tiger's sudo 1.6 has no -n: -S with stdin /dev/null fails at once without NOPASSWD
+    return ssh(t).text(f"sudo -S -p '' shutdown {'-h' if shutdown else '-r'} now")
 
 
 @op("control", "Make the agent wake up rarely for `seconds` (performance measurements).",
