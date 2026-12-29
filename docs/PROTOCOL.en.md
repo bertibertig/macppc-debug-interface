@@ -63,7 +63,8 @@ ABOR STAT HELP SITE`. No active mode (`PORT` → 502).
 | `SITE DBG …` | Debug area, see below |
 | `SITE REC START\|STOP\|DUMP [from]` | Record input, see below |
 | `SITE VERSION` | `MacDbgAgent <version> build <id> PPC OpenTransport` (`id` = hash of the agent sources) |
-| `SITE LOG` / `BEEP` / `EXIT` / `HELP` | |
+| `SITE LOG [OLD]` | the log since the start; `OLD` (from 0.3.9): what the agent wrote to disk before it was last started (`MacDbgAgent Log.old` in Preferences: launches and exits, crashes, network changes, `still running, no connection for N min`), survives a crash |
+| `SITE BEEP` / `EXIT` / `HELP` | |
 
 Multi-line replies: `200-TITLE`, lines with a leading space, `200 End`.
 

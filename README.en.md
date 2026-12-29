@@ -498,6 +498,20 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU with the agent (ports 12121, 21
 python3 -m unittest discover tests
 ```
 
+Status 0.3.9 (2026-12-29, not released yet): 63 host unit tests pass.
+**Fixed: the Mac answers ping, but the agent no longer answers.** When a
+second connection arrived while the agent accepted a first one, the first
+stayed in the queue for good; after four of these nobody got through any
+more. Reproduced in QEMU with 0.3.8 (346 aborted connections), passed twice
+with 0.3.9 (357 and 362), also a file there and back, network cable out and
+in, power cut. The agent also checks every 5 s that its port is still open
+and the address is right, and opens it again if not (a real change of
+address is not tested). `status` and the autotest say under `reach` how a
+Mac is missing: `refused` (agent not running), `deaf` (ping works, nobody
+accepts), `gone` (nothing at all). After an outage: `macdbg agent_log --old
+true`. None of this helps when the whole Mac has stopped. Power Mac G4:
+update 0.3.8 → 0.3.9, then 6 test runs of a port.
+
 Status after 0.3.8 (2026-12-08): 60 host unit tests pass. iBook G3 on
 OS X 10.4.6: agent as a startup item in Classic (6 Classic starts by hand,
 plus Classic at login after an OS X restart), auto update in Classic,

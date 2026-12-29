@@ -9,7 +9,7 @@
 #include <OpenTransportProviders.h>
 #include <Processes.h>
 
-#define AGENT_VERSION "0.3.8"
+#define AGENT_VERSION "0.3.9"
 #ifndef AGENT_BUILD
 #define AGENT_BUILD "dev"
 #endif
@@ -57,6 +57,9 @@ extern int gTransferring;
 
 /* ---- log.c ---- */
 void LogLine(const char *fmt, ...);
+void LogKeep(const char *fmt, ...);     /* also into a file that survives a crash; writes to disk: rare events only */
+void LogFileStart(void);                /* the last run's file becomes the old one */
+int LogOld(void (*line)(void *ctx, const char *text), void *ctx);    /* the last run's file; 0 = none */
 int LogCount(void);
 const char *LogGet(int index); /* 0 = oldest */
 void StatusDirty(void);
@@ -73,6 +76,8 @@ int NetSessionCount(void);
 unsigned long NetLocalIP(void);
 
 EndpointRef NetOpenTCP(OSStatus *err);
+EndpointRef NetOpenListener(OSStatus *err);
+int NetIncoming(EndpointRef listener); /* 1 = a connection waits, 0 = none, -1 = listener is dead */
 OSStatus NetBindPort(EndpointRef ep, unsigned short port, OTQLen qlen);
 void NetCloseEp(EndpointRef *ep);
 EndpointRef NetAcceptOn(EndpointRef listener, InetHost *peer, InetHost *local);

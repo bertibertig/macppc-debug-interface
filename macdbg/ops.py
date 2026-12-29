@@ -165,6 +165,27 @@ def _port_open(host, port, timeout=1.5) -> bool:
         return False
 
 
+REACH = {
+    "ok": "answers",
+    "refused": "the Mac is up, but MacDbgAgent does not run (crashed or quit): start it again on the Mac",
+    "deaf": "the Mac answers ping, but nobody takes the connection: a program that gives no time to others "
+            "(loading, hung), or an agent before 0.3.9 that lost its listener: quit and start it again",
+    "gone": "the Mac answers nothing: frozen, off, asleep, other address, or no program using the network is left",
+}
+
+
+def reach(host, port, timeout=5.0) -> str:
+    """How far one gets: ok | refused | deaf | gone (see REACH)."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as conn:
+            conn.settimeout(timeout)
+            return "ok" if conn.recv(1) else "deaf"
+    except ConnectionRefusedError:
+        return "refused"
+    except OSError:
+        return "deaf" if _ping(host) else "gone"
+
+
 def _ping(host) -> bool:
     try:
         return subprocess.run(["ping", "-c1", "-W1", host], capture_output=True,
@@ -192,7 +213,10 @@ def op_status(target=None):
     if _has(t, "agent"):
         port = t["agent"].get("port", 2121)
         out["agent"] = {"port": port, "open": _port_open(t["agent"].get("host", host), port)}
-        if out["agent"]["open"]:
+        if not out["agent"]["open"]:
+            out["agent"]["reach"] = reach(t["agent"].get("host", host), port)
+            out["agent"]["hint"] = REACH[out["agent"]["reach"]]
+        else:
             try:
                 with agent(t) as a:
                     out["agent"]["version"] = a.site("VERSION")
@@ -647,11 +671,13 @@ def op_log_collect(target=None, paths=(), local_dir=".macdbg/logs"):
     return {"downloaded": got, "missing": missing}
 
 
-@op("debug", "The agent's own log (connections, commands, errors).", target=TARGET)
-def op_agent_log(target=None):
+@op("debug", "The agent's own log (connections, commands, errors). old=True: what the agent wrote to disk "
+    "before it was last started (launches, crashes, network changes), e.g. after a freeze.", target=TARGET,
+    old=Param(bool, False, "the log of the run before (agent 0.3.9)"))
+def op_agent_log(target=None, old=False):
     t = _target(target)
     with agent(t) as a:
-        return a.site("LOG")
+        return a.site("LOG OLD" if old else "LOG")
 
 
 @op("control", "Move the mouse pointer (agent or VNC).", target=TARGET,

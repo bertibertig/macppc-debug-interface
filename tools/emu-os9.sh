@@ -9,6 +9,8 @@
 # stand-in for tests: {"power": {"type": "command", "off": "tools/emu-os9.sh stop",
 # "on": "tools/emu-os9.sh start"}}. (mac99's system_reset hangs in OpenBIOS.)
 #
+# EMU_PCAP=file writes all network packets of the guest there (tcpdump -r).
+#
 # Agent: 127.0.0.1:12121, passive ports 2122-2129 (same numbers on the host,
 # because PASV announces them), LaunchAPPLServer: 127.0.0.1:11984.
 # Target entry: {"host": "127.0.0.1", "agent": {"port": 12121}, "launchappl": {"port": 11984}}
@@ -52,6 +54,7 @@ run() {
         -device usb-kbd -device usb-mouse -boot c \
         -drive "file=$WORK,format=raw,media=disk" \
         -netdev "user,id=n0,$fwd" -device sungem,netdev=n0 \
+        ${EMU_PCAP:+-object "filter-dump,id=dump,netdev=n0,file=$EMU_PCAP"} \
         -display "${QEMU_DISPLAY:-none}" -monitor "unix:$MON,server,nowait"
 }
 

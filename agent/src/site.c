@@ -890,8 +890,11 @@ static const char *kHelp[] = {
     "BOOTDEV [SET device]     read/set the Open Firmware boot-device (startup disk, e.g. hd:9,\\\\:tbxi)",
     "BLESS [/Vol/Folder]      show/set the blessed System Folder of a volume (several systems on one volume)",
     "SLEEP YES                put the Mac to sleep (Wake-on-LAN tests)",
-    "LOG / VERSION / BEEP / EXIT",
+    "LOG [OLD] / VERSION / BEEP / EXIT",
     NULL};
+
+static ReplyFn gLogReply;
+static void LogOldLine(void *ctx, const char *text) { OutLine(gLogReply, ctx, "%s", text); }
 
 void SiteCommand(const char *args, const char *cwd, ReplyFn reply, void *ctx, int *forkMode)
 {
@@ -1248,7 +1251,11 @@ void SiteCommand(const char *args, const char *cwd, ReplyFn reply, void *ctx, in
         reply(ctx, "200 End");
     } else if (!strcmp(verb, "LOG")) {
         reply(ctx, "200-LOG");
-        for (int k = 0; k < LogCount(); k++) OutLine(reply, ctx, "%s", LogGet(k));
+        if (!strcmp(rest, "OLD") || !strcmp(rest, "old")) {
+            gLogReply = reply;
+            if (!LogOld(LogOldLine, ctx)) OutLine(reply, ctx, "(no log of an earlier run)");
+        } else
+            for (int k = 0; k < LogCount(); k++) OutLine(reply, ctx, "%s", LogGet(k));
         reply(ctx, "200 End");
     } else if (!strcmp(verb, "BEEP")) {
         SysBeep(10);

@@ -23,7 +23,7 @@ import subprocess
 import time
 
 from . import image, jobs, runs
-from .ops import REQUIRED, OpError, Param, _has, _target, agent, op
+from .ops import REACH, REQUIRED, OpError, Param, _has, _target, agent, op, reach
 from .ops_projects import (PROJECT, _auto_update, _project, _rpath, crash_info, launch_project,
                            quit_app)
 
@@ -168,6 +168,9 @@ def wait_for_app(t, psn, log_remote=None, max_wait=900.0, grace=30.0, progress=N
             say(f"agent not answering ({misses})")
             if misses >= 10:
                 out["end"] = "freeze (agent unreachable)"
+                a = t["agent"]
+                out["reach"] = reach(a.get("host", t["host"]), a.get("port", 2121))
+                say(f"{out['reach']}: {REACH[out['reach']]}")
                 break
         time.sleep(3)
     out["seconds"] = round(time.time() - start)

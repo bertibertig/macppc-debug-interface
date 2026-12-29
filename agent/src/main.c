@@ -472,7 +472,8 @@ int main(void)
     gWindow = NewCWindow(NULL, &r, "\pMacDbgAgent", true, noGrowDocProc, (WindowPtr)-1, false, 0);
 
     LoadPrefs();
-    LogLine("MacDbgAgent %s starting", AGENT_VERSION);
+    LogFileStart();
+    LogKeep("MacDbgAgent %s starting", AGENT_VERSION);
     unsigned long autostartAt = 0, cleanupAt = TickCount() + 10 * 60;
     if (DbgInit() && gPrefs.autostart) { /* boot, not an agent restart/update */
         autostartAt = TickCount() + (unsigned long)gPrefs.autostartDelay * 60;
@@ -506,6 +507,7 @@ int main(void)
             gLastDraw = TickCount();
         }
     }
+    LogKeep("agent quits");
     SleepGuardSet(0);
     SiteShutdown();
     DbgShutdown();

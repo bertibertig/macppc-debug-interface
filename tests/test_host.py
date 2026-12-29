@@ -208,6 +208,36 @@ class AutotestHelpersTest(unittest.TestCase):
         self.assertEqual(out[1], bytes([255, 0, 0] * 3))   # bottom row: red
 
 
+class ReachTest(unittest.TestCase):
+    """status and the autotest say how a Mac is missing."""
+
+    def setUp(self):
+        from macdbg import ops
+        self.reach = ops.reach
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1]
+
+    def tearDown(self):
+        self.server.close()
+
+    def test_agent_answers(self):
+        def greet():
+            conn, _ = self.server.accept()
+            conn.sendall(b"220 ready\r\n")
+            conn.close()
+        thread = threading.Thread(target=greet)
+        thread.start()
+        self.assertEqual(self.reach("127.0.0.1", self.port, 2), "ok")
+        thread.join()
+
+    def test_connection_nobody_takes(self):
+        self.assertIn(self.reach("127.0.0.1", self.port, 0.3), ("deaf", "gone"))  # gone: no ping in a sandbox
+
+    def test_no_agent(self):
+        self.server.close()
+        self.assertEqual(self.reach("127.0.0.1", self.port, 2), "refused")
+
+
 class WakeOnLanTest(unittest.TestCase):
     def test_magic_packet(self):
         from macdbg import wol

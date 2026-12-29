@@ -83,6 +83,31 @@ EndpointRef NetOpenTCP(OSStatus *err)
     return ep;
 }
 
+/* For listeners: the tilisten module hands over one connection at a time.
+   Without it a second one arriving during OTAccept makes that fail with
+   kOTLookErr. */
+EndpointRef NetOpenListener(OSStatus *err)
+{
+    EndpointRef ep = OTOpenEndpoint(OTCreateConfiguration("tilisten,tcp"), 0, NULL, err);
+    if (*err != noErr) return NetOpenTCP(err);
+    OTSetSynchronous(ep);
+    OTSetNonBlocking(ep);
+    return ep;
+}
+
+/* A client that gave up before it was accepted leaves a T_DISCONNECT, which
+   hides every later T_LISTEN until it is received. */
+int NetIncoming(EndpointRef listener)
+{
+    for (int i = 0; i < 16; i++) {
+        OTResult ev = OTLook(listener);
+        if (ev == T_LISTEN) return 1;
+        if (ev == 0) return 0;
+        if (ev != T_DISCONNECT || OTRcvDisconnect(listener, NULL) != noErr) return -1;
+    }
+    return 0;
+}
+
 OSStatus NetBindPort(EndpointRef ep, unsigned short port, OTQLen qlen)
 {
     InetAddress addr, ret;
@@ -134,7 +159,10 @@ EndpointRef NetAcceptOn(EndpointRef listener, InetHost *peer, InetHost *local)
     err = OTAccept(listener, ep, &call);
     OTSetNonBlocking(listener);
     if (err != noErr) {
+        /* Gone already, or still in the queue: there it would take a place for
+           good, and after qlen of them nobody gets through any more. */
         if (err == kOTLookErr && OTLook(listener) == T_DISCONNECT) OTRcvDisconnect(listener, NULL);
+        else OTSndDisconnect(listener, &call);
         OTCloseProvider(ep);
         return kOTInvalidEndpointRef;
     }
@@ -176,7 +204,7 @@ static int gListenFailures;
 static OSStatus OpenListener(void)
 {
     OSStatus err;
-    gListener = NetOpenTCP(&err);
+    gListener = NetOpenListener(&err);
     if (err) return err;
     err = NetBindPort(gListener, gPrefs.port, 4);
     if (err) {
@@ -191,7 +219,7 @@ static OSStatus OpenListener(void)
     }
     char ip[20];
     NetIPString(gLocalIP, ip);
-    LogLine("listening on %s:%u (passive %u-%u)", ip, gPrefs.port, gPrefs.pasvLow, gPrefs.pasvHigh);
+    LogKeep("listening on %s:%u (passive %u-%u)", ip, gPrefs.port, gPrefs.pasvLow, gPrefs.pasvHigh);
     StatusDirty();
     return noErr;
 }
@@ -322,7 +350,7 @@ static int OpenPasv(Session *s)
     for (int tries = 0; tries < span; tries++) {
         unsigned short port = gNextPasv;
         gNextPasv = (gNextPasv >= gPrefs.pasvHigh) ? gPrefs.pasvLow : gNextPasv + 1;
-        s->pasvEp = NetOpenTCP(&err);
+        s->pasvEp = NetOpenListener(&err);
         if (err) return 0;
         if (NetBindPort(s->pasvEp, port, 1) == noErr) { s->pasvPort = port; return 1; }
         NetCloseEp(&s->pasvEp);
@@ -549,7 +577,7 @@ static void PumpRecv(Session *s)
 
 static void DataIdle(Session *s)
 {
-    if (s->pasvEp != kOTInvalidEndpointRef && !s->dataConnected && OTLook(s->pasvEp) == T_LISTEN) {
+    if (s->pasvEp != kOTInvalidEndpointRef && !s->dataConnected && NetIncoming(s->pasvEp) == 1) {
         s->dataEp = NetAcceptOn(s->pasvEp, NULL, NULL);
         if (s->dataEp != kOTInvalidEndpointRef) {
             s->dataConnected = 1;
@@ -975,13 +1003,77 @@ static void ReadControl(Session *s)
     }
 }
 
+/* After a restart the kept log tells a frozen Mac (these lines stop) from one
+   whose network was dead (they go on): after 5, 10, 20, 40 ... minutes. */
+static unsigned long gContact, gSilentMin = 5;
+
+static void CheckContact(void)
+{
+    if (!gContact) gContact = TickCount();
+    if (TickCount() - gContact < gSilentMin * 3600) return;
+    LogKeep("still running, no connection for %lu min", gSilentMin);
+    gSilentMin *= 2;
+}
+
+static void Reopen(const char *why)
+{
+    LogKeep("network: %s, opening port %u again", why, gPrefs.port);
+    NetCloseEp(&gListener);
+    gNextListenTry = 0;
+}
+
+/* Every 5 s: can we still be reached? Open Transport closes listeners behind
+   our back when TCP/IP is set up anew (another address, cable, sleep). */
+static void CheckListener(void)
+{
+    static unsigned long next, stuckSince;
+    static int lost;
+    InetInterfaceInfo info;
+    unsigned long ip;
+    OTResult state;
+    if (gListener == kOTInvalidEndpointRef || TickCount() < next) return;
+    next = TickCount() + 300;
+    ip = OTInetGetInterfaceInfo(&info, kDefaultInetInterface) == noErr ? info.fAddress : 0;
+    if ((ip == 0) != lost) {
+        lost = ip == 0;
+        LogKeep(lost ? "network: no address any more" : "network: address is back");
+        if (!lost) { Reopen("back"); return; }
+    }
+    if (ip && ip != gLocalIP) { Reopen("other address"); return; }
+    state = OTGetEndpointState(gListener);
+    if (state == T_INCON) {             /* a connection neither accepted nor refused */
+        if (!stuckSince) stuckSince = TickCount();
+        else if (TickCount() - stuckSince > 15 * 60) { stuckSince = 0; Reopen("listener stuck"); }
+        return;
+    }
+    stuckSince = 0;
+    if (state != T_IDLE) Reopen("listener closed");
+}
+
+/* A free session; else the one that has been silent longest (its client may
+   have vanished without a word), if for a minute at least. */
+static Session *FreeSession(void)
+{
+    Session *old = NULL;
+    for (int i = 0; i < MAX_SESSIONS; i++) {
+        Session *s = &gSessions[i];
+        if (!s->used) return s;
+        if (!s->xfer && TickCount() - s->lastActivity > 60 * 60 &&
+            (!old || (long)(s->lastActivity - old->lastActivity) < 0)) old = s;
+    }
+    if (old) CloseSession(old, "silent, place needed");
+    return old;
+}
+
 void NetIdle(void)
 {
-    int busy = 0;
+    int busy = 0, waits = 0;
     if (gListener == kOTInvalidEndpointRef && TickCount() >= gNextListenTry) OpenListener();
-    if (gListener != kOTInvalidEndpointRef && OTLook(gListener) == T_LISTEN) {
-        Session *s = NULL;
-        for (int i = 0; i < MAX_SESSIONS; i++) if (!gSessions[i].used) { s = &gSessions[i]; break; }
+    CheckListener();
+    CheckContact();
+    if (gListener != kOTInvalidEndpointRef && (waits = NetIncoming(gListener)) < 0) Reopen("listener failed");
+    if (waits > 0) {
+        Session *s = FreeSession();
         if (!s) {
             TCall call;
             memset(&call, 0, sizeof call);
@@ -995,7 +1087,8 @@ void NetIdle(void)
                 char ip[20];
                 s->used = 1;
                 strcpy(s->cwd, "/");
-                s->lastActivity = TickCount();
+                s->lastActivity = gContact = TickCount();
+                gSilentMin = 5;
                 NetIPString(s->peerIP, ip);
                 LogLine("session from %s", ip);
                 Reply(s, "220 MacDbgAgent " AGENT_VERSION " ready");

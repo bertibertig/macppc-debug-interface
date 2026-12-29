@@ -254,7 +254,7 @@ void LaunchIdle(void)
     if (gListen == kOTInvalidEndpointRef) {
         if (TickCount() < gNextTry) return;
         OSStatus err;
-        gListen = NetOpenTCP(&err);
+        gListen = NetOpenListener(&err);
         if (!err) err = NetBindPort(gListen, gPrefs.launchapplPort, 1);
         if (err) {
             NetCloseEp(&gListen);
@@ -269,7 +269,9 @@ void LaunchIdle(void)
         SetStatus(s);
         LogLine("LaunchAPPL listener on port %u", gPrefs.launchapplPort);
     }
-    if (OTLook(gListen) == T_LISTEN) {
+    int waits = NetIncoming(gListen);
+    if (waits < 0) { NetCloseEp(&gListen); return; } /* opened again next time */
+    if (waits) {
         if (gConn != kOTInvalidEndpointRef || gState == L_RUN) {
             TCall call;
             memset(&call, 0, sizeof call);

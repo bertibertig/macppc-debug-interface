@@ -503,6 +503,21 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU mit Agent (Ports 12121, 2122-21
 python3 -m unittest discover tests
 ```
 
+Stand 0.3.9 (2026-12-29, noch kein Release): 63 Host-Unit-Tests grün.
+**Behoben: Der Mac antwortet auf Ping, der Agent aber nicht mehr.** Kam eine
+zweite Verbindung an, während der Agent eine erste annahm, blieb die erste
+für immer in der Warteschlange; nach vier solchen Fällen kam niemand mehr
+durch. In QEMU mit 0.3.8 nachgestellt (346 abgebrochene Verbindungen), mit
+0.3.9 zweimal bestanden (357 und 362), dazu Datei hin und zurück, Netzkabel
+ab und an, Stromausfall. Der Agent prüft außerdem alle 5 s, ob sein
+Anschluss noch offen ist und die Adresse stimmt, und öffnet ihn sonst neu
+(ein echter Adresswechsel ist nicht getestet). `status` und der Autotest
+sagen unter `reach`, wie ein Mac fehlt: `refused` (Agent läuft nicht),
+`deaf` (Ping geht, niemand nimmt an), `gone` (gar nichts). Nach einem
+Ausfall: `macdbg agent_log --old true`. Steht der ganze Mac still, hilft
+das alles nicht. Power Mac G4: Update 0.3.8 → 0.3.9, danach 6 Testläufe
+eines Ports.
+
 Stand nach 0.3.8 (2026-12-08): 60 Host-Unit-Tests grün. iBook G3 unter
 OS X 10.4.6: Agent als Startobjekt in Classic (6 Classic-Starts von Hand,
 dazu Classic beim Anmelden nach OS-X-Neustart), Auto-Update in Classic,

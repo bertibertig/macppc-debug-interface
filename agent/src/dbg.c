@@ -63,6 +63,7 @@ void DbgWatch(const ProcessSerialNumber *psn, const char *name)
 {
     gWatch = *psn;
     gWatching = 1;
+    LogKeep("launched: %s", name);
     snprintf(gWatchName, sizeof gWatchName, "%s", name);
     gNextSample = 0;
 }
@@ -94,7 +95,7 @@ void DbgIdle(void)
     if (gShared->appState == MDB_APP_RUNNING && !Alive(&gShared->appPSN, &info)) {
         gShared->appState = MDB_APP_CRASHED;
         gShared->appEndTick = now;
-        LogLine("CRASH: %s vanished without clean exit", gShared->appName);
+        LogKeep("CRASH: %s vanished without clean exit", gShared->appName);
         snprintf(gStatus, sizeof gStatus, "crashed: %.24s", gShared->appName);
         StatusDirty();
     }
@@ -105,6 +106,7 @@ void DbgIdle(void)
             snprintf(gStatus, sizeof gStatus, "watch %.20s %ldK free", gWatchName, info.processFreeMem >> 10);
         } else {
             gWatching = 0;
+            LogKeep("ended: %s", gWatchName);
             snprintf(gStatus, sizeof gStatus, "%.24s ended", gWatchName);
         }
         StatusDirty();
