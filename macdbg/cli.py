@@ -191,6 +191,8 @@ def main(argv=None) -> int:
                     handle.thread.join(1.0)
                 result = {**result, "job": handle.as_dict()} if "job" in result else handle.as_dict()
         show(result, args.json)
+        for note in access.notes():
+            print(f"NOTE {note}", file=sys.stderr)
         return 0
     except (OpError, access.MacInUse) as error:
         print(f"error: {error}", file=sys.stderr)

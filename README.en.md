@@ -278,7 +278,31 @@ port; `wait` waits until it is free), `mac_release` gives it back,
 `mac_access` shows who has it. Jobs and autotests reserve their Mac by
 themselves while they run. Others are refused with a clear message. The state
 is in `access.json` next to `targets.json`. MCP servers already running know
-the lock only after a restart.
+new rules only after a restart.
+
+**No idle Macs, no deadlocks.** Sessions reserve a Mac right before the test
+and give it back as soon as they are done, wait for something, are blocked or
+ask you something. In case one forgets, macdbg sees to it itself:
+
+| Rule | Effect |
+|---|---|
+| Short | A claim lasts 30 min, 60 at most (more is cut) |
+| Idle | 10 min without any access to the Mac: it ends by itself. Running jobs count as access |
+| Queue | Who waits with `wait` is served in order; nobody pushes in, not even who has just released |
+| Told | While somebody waits, every answer to the holder says so, and the holder cannot extend |
+| Taking the turn | Whoever is next has to take the free Mac within 2 min, else the next one gets it |
+| No circle | Who waits may hold no other Mac, so two sessions never wait for each other |
+
+When a claim ends by itself, its session is told with the next answer. A place
+in the queue is kept for 10 min after the last sign of life; `mac_release`
+gives it up, too. For a long wait a session best waits in the background and
+goes on with work that needs no Mac:
+
+```bash
+macdbg mac_claim --target powermacG4 --note "autotest" --wait 3600   # ends when it is its turn
+```
+
+`mac_access` and the TUI show who waits, too.
 
 ## Projects and updates
 

@@ -158,6 +158,7 @@ class TUI:
             if use.get("user"):
                 lines.append("in use by you: no session gets on")
             lines += use.get("claims", [])
+            lines += [f"waits  {who}" for who in use.get("waiting", [])]
             for backend, default in (("agent", 2121), ("launchappl", 1984), ("ftp", 21), ("ssh", 22)):
                 if isinstance(t.get(backend), dict):
                     port = t[backend].get("port", default)

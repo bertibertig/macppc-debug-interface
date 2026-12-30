@@ -2,6 +2,8 @@
 
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -171,6 +173,127 @@ class AccessTest(unittest.TestCase):
         self.assertTrue(out["isError"])
         self.assertIn("in use by the user", out["content"][0]["text"])
         self.assertNotIn("Traceback", out["content"][0]["text"])
+
+    def later(self, seconds):
+        now = access.time.time
+        return mock.patch.object(access.time, "time", lambda: now() + seconds)
+
+    def raw(self):
+        return access._load().get("127.0.0.1", {})
+
+    def test_unused_claim_ends_and_its_session_is_told_once(self):
+        with self.session("a"):
+            self.call("mac_claim", target="mac", minutes=60)
+        with self.later(300), self.session("a"):
+            self.call("ls", target="mac")  # used: counts from here
+        with self.later(800), self.session("b"), self.assertRaises(access.MacInUse):
+            self.call("ls", target="mac")
+        with self.later(950):
+            with self.session("b"):
+                self.call("mac_claim", target="mac")
+            with self.session("a"):
+                self.assertIn("not used", access.notes()[0])
+                self.assertEqual(access.notes(), [])
+
+    def test_running_job_counts_as_use(self):
+        with self.session("a"):
+            self.call("mac_claim", target="mac", minutes=60)
+            job = access.claim(self.mac, note="job", job=True)
+        with self.later(900):
+            with self.session("a"):
+                access.release(self.mac, job)
+            with self.session("b"), self.assertRaises(access.MacInUse):
+                self.call("ls", target="mac")
+
+    def test_claims_are_short(self):
+        with self.session("a"):
+            self.call("mac_claim", target="mac", minutes=240)
+        self.assertLess(self.raw()["claims"][0]["until"], access.time.time() + 3601)
+
+    def queue_up(self, name, **kwargs):
+        with self.session(name), self.assertRaises(access.MacInUse):
+            self.call("mac_claim", target="mac", wait=0.01, **kwargs)
+
+    def test_queue_is_served_in_order(self):
+        with self.session("a"):
+            self.call("mac_claim", target="mac", minutes=10)
+        self.queue_up("b", note="perf")
+        self.queue_up("c")
+        with self.session("a"):
+            self.assertIn("perf", access.notes()[0])
+            until = self.raw()["claims"][0]["until"]
+            self.call("mac_claim", target="mac", minutes=60)  # not extended: others wait
+            self.assertAlmostEqual(self.raw()["claims"][0]["until"], until, delta=1)
+            self.call("mac_release", target="mac")
+            for op in ("mac_claim", "ls"):  # no pushing in
+                with self.assertRaisesRegex(access.MacInUse, "waited for it first"):
+                    self.call(op, target="mac")
+        with self.session("c"), self.assertRaises(access.MacInUse):
+            self.call("mac_claim", target="mac")
+        with self.session("b"):
+            self.call("mac_claim", target="mac")
+        self.assertEqual([w["session"] for w in self.raw()["queue"]], ["c"])
+
+    def test_absent_waiter_does_not_block_the_free_mac(self):
+        with self.session("a"):
+            self.call("mac_claim", target="mac")
+        self.queue_up("b")
+        with self.session("a"):
+            self.call("mac_release", target="mac")
+        with self.session("c"):
+            with self.assertRaises(access.MacInUse):
+                self.call("ls", target="mac")  # b's turn starts
+            with self.later(access.TURN + 1):
+                self.call("ls", target="mac")
+
+    def test_waiting_session_gets_the_mac_on_release(self):
+        with self.session("a"):
+            self.call("mac_claim", target="mac")
+            self.assertEqual(self.call("mac_release", target="mac")["released"], 1)
+            self.call("mac_claim", target="mac")
+        env = {**os.environ, "MACDBG_SESSION": "b"}
+        code = ("import sys; from macdbg import access, config; config.TARGETS_PATH = sys.argv[1]; "
+                "access.claim(config.target('mac'), 5, 'b', wait=20)")
+        waiter = subprocess.Popen([sys.executable, "-c", code, config.TARGETS_PATH], env=env)
+        try:
+            end = access.time.time() + 10
+            while not self.raw().get("queue") and access.time.time() < end:
+                access.time.sleep(0.05)
+            with self.session("a"):
+                self.call("mac_release", target="mac")
+            self.assertEqual(waiter.wait(10), 0)
+        finally:
+            waiter.kill()
+            waiter.wait()
+        self.assertEqual([c["session"] for c in self.raw()["claims"]], ["b"])
+
+    def test_no_waiting_while_holding_another_mac(self):
+        with self.session("a"):
+            self.call("mac_claim", target="mac")
+        with self.session("b"):
+            access.claim(config.target("mac-osx"), 5)
+            with self.assertRaisesRegex(access.MacInUse, "You hold twin"):
+                self.call("mac_claim", target="mac", wait=30)
+            self.assertFalse(self.raw().get("queue"))
+            self.call("mac_release", target="mac-osx")
+        self.queue_up("b")
+
+    def test_leaving_the_queue(self):
+        with self.session("a"):
+            self.call("mac_claim", target="mac")
+        self.queue_up("b")
+        with self.session("b"):
+            self.call("mac_release", target="mac")
+        self.assertFalse(self.raw().get("queue"))
+
+    def test_mcp_tells_the_holder_who_waits(self):
+        with self.session("a"):
+            self.call("mac_claim", target="mac")
+        self.queue_up("b", note="perf run")
+        with self.session("a"):
+            out = Server(open(os.devnull, "w")).answer("mac_access", {})
+        self.assertIn("perf run", out["content"][-1]["text"])
+        self.assertIn("mac_release", out["content"][-1]["text"])
 
     def test_many_at_once(self):
         def one(n):

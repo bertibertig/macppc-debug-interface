@@ -25,8 +25,12 @@ INSTRUCTIONS = (
     "automatically when it differs from this checkout; `framework_update` pulls, tests, "
     "rebuilds and rolls out bug fixes of macdbg itself. A Mac can be in use: `mac_access` shows the "
     "user's tick (stop using that Mac until the user clears it, never work around it) and the "
-    "claims of other sessions; reserve a Mac for a series of tests with `mac_claim`, then "
-    "`mac_release`.")
+    "claims of other sessions; reserve a Mac for a series of tests with `mac_claim`, right "
+    "before you test. Never hoard it: call `mac_release` the moment you are done, and also before you build, "
+    "wait for anything, are blocked, ask the user or end your turn; claim it again later. If a tool result "
+    "says that others wait, finish the current test and release. If you wait yourself, hold no other Mac, "
+    "wait in the queue (`mac_claim` with wait, or `macdbg mac_claim --wait` as a background command) and do "
+    "work that needs no Mac meanwhile.")
 
 _JSON_TYPES = {str: "string", int: "integer", float: "number", bool: "boolean", list: "array"}
 
@@ -96,6 +100,15 @@ class Server:
         content.insert(0, {"type": "text", "text": text})
         return {"content": content}
 
+    def answer(self, name: str, arguments: dict) -> dict:
+        """The tool's result, and what the session has to know about its Macs."""
+        result = self.call_tool(name, arguments)
+        try:
+            result["content"] += [{"type": "text", "text": f"NOTE {note}"} for note in access.notes()]
+        except (OSError, ValueError):
+            pass  # a broken access.json is reported by whatever uses a Mac
+        return result
+
     def handle(self, message: dict):
         method, msg_id = message.get("method"), message.get("id")
         params = message.get("params") or {}
@@ -114,7 +127,7 @@ class Server:
             elif method == "tools/list":
                 result = {"tools": [tool_schema(s) for s in OPS.values()]}
             elif method == "tools/call":
-                result = self.call_tool(params.get("name", ""), params.get("arguments") or {})
+                result = self.answer(params.get("name", ""), params.get("arguments") or {})
             elif method in ("resources/list", "prompts/list"):
                 result = {method.split("/")[0]: []}
             else:

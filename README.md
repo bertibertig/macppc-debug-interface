@@ -283,8 +283,33 @@ macdbg in_use free --target powermacG4   # Reservierungen aller Sessions wegnehm
 `mac_release` gibt ihn zurück, `mac_access` zeigt, wer ihn hat. Jobs und
 Autotests reservieren ihren Mac von selbst, solange sie laufen. Andere
 bekommen eine klare Absage. Der Stand liegt in `access.json` neben
-`targets.json`. Schon laufende MCP-Server kennen die Sperre erst nach einem
+`targets.json`. Schon laufende MCP-Server kennen neue Regeln erst nach einem
 Neustart.
+
+**Kein Leerlauf, keine Deadlocks.** Sessions reservieren erst direkt vor dem
+Test und geben den Mac zurück, sobald sie fertig sind, auf etwas warten,
+blockiert sind oder dich etwas fragen. Falls eine das vergisst, sorgt macdbg
+selbst dafür:
+
+| Regel | Wirkung |
+|---|---|
+| Kurz | Eine Reservierung gilt 30 min, höchstens 60 (mehr wird gekürzt) |
+| Leerlauf | 10 min ohne Zugriff auf den Mac: sie endet von selbst. Laufende Jobs zählen als Zugriff |
+| Warteschlange | Wer mit `wait` wartet, kommt der Reihe nach dran; niemand drängelt sich vor, auch nicht, wer gerade freigegeben hat |
+| Bescheid | Solange jemand wartet, steht das unter jeder Antwort an den Besitzer, und er kann nicht verlängern |
+| Dran bleiben | Wer dran ist, muss den freien Mac binnen 2 min nehmen, sonst kommt der Nächste |
+| Kein Kreis | Wer wartet, darf keinen anderen Mac reserviert haben; so warten nie zwei Sessions aufeinander |
+
+Endet eine Reservierung von selbst, erfährt es ihre Session bei der nächsten
+Antwort. Den Platz in der Schlange behält man 10 min nach dem letzten
+Lebenszeichen; `mac_release` gibt auch ihn auf. Lange wartet eine Session am
+besten im Hintergrund und arbeitet solange ohne Mac weiter:
+
+```bash
+macdbg mac_claim --target powermacG4 --note "Autotest" --wait 3600   # endet, sobald sie dran ist
+```
+
+`mac_access` und die TUI zeigen auch die Wartenden.
 
 ## Projekte und Updates
 
