@@ -240,6 +240,32 @@ Passwörter als `${VAR}` aus der Umgebung. Die Maschinen aus
 `~/.config/classic-mac-hardware/machines.json` werden darunter gemischt
 (`targets_import` legt nur die Hülle an, Passwörter werden nicht kopiert).
 
+### Wer benutzt den Mac? (Häkchen und Reservierungen)
+
+**Dein Häkchen.** In der TUI steht vor jedem Mac ein Kästchen: Leertaste
+(oder `h`) = „Ich benutze diesen Mac“. Solange es gesetzt ist, kommt keine
+Claude-Session, kein Skript und kein Job auf den Mac; was gerade läuft,
+bricht beim nächsten Befehl ab (ein schon gestartetes Programm läuft auf dem
+Mac weiter). Es hat Vorrang vor allem anderen, gilt für alle Ziele desselben
+Macs (gleiches `machine` oder gleiche Adresse) und bleibt, bis du es
+wegnimmst. Nur du kannst es ändern: in der TUI oder in einem Terminal, nicht
+über MCP. Du selbst kommst weiterhin auf den Mac.
+
+```bash
+macdbg in_use on --target powermacG4 --note "teste selbst"
+macdbg in_use off --target powermacG4
+macdbg in_use free --target powermacG4   # Reservierungen aller Sessions wegnehmen (TUI: y)
+```
+
+**Reservierungen.** Darunter können Sessions einen Mac für sich belegen:
+`mac_claim` (Minuten, Notiz; `scope=session` nur diese Session,
+`scope=project` alle Sessions des Ports; `wait` wartet, bis er frei ist),
+`mac_release` gibt ihn zurück, `mac_access` zeigt, wer ihn hat. Jobs und
+Autotests reservieren ihren Mac von selbst, solange sie laufen. Andere
+bekommen eine klare Absage. Der Stand liegt in `access.json` neben
+`targets.json`. Schon laufende MCP-Server kennen die Sperre erst nach einem
+Neustart.
+
 ## Projekte und Updates
 
 Ports werden als Projekte eingetragen (Ziel, Ordner und App-Name auf dem

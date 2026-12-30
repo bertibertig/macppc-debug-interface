@@ -17,6 +17,8 @@ import socket
 import struct
 import time
 
+from . import access
+
 # ---------------------------------------------------------------------------
 # DES (encryption of single 8-byte blocks, enough for the VNC challenge)
 # ---------------------------------------------------------------------------
@@ -125,6 +127,8 @@ def keysym(name: str) -> int:
 
 class VNC:
     def __init__(self, host: str, port: int = 5900, password: str = "", timeout: float = 15):
+        self.address = host, port
+        access.check_address(host, port)
         self.sock = socket.create_connection((host, port), timeout=timeout)
         self.buttons = 0
         try:
@@ -185,6 +189,7 @@ class VNC:
     # -- screen -----------------------------------------------------------
     def screenshot(self) -> tuple[int, int, list[bytes]]:
         """Full frame as RGB rows."""
+        access.check_address(*self.address)
         w, h = self.width, self.height
         self.sock.sendall(struct.pack(">BBHHHH", 3, 0, 0, 0, w, h))
         frame = bytearray(w * h * 4)
@@ -234,6 +239,7 @@ class VNC:
 
     # -- input ------------------------------------------------------------
     def pointer(self, x: int, y: int, buttons: int | None = None):
+        access.check_address(*self.address)
         if buttons is not None:
             self.buttons = buttons
         self.sock.sendall(struct.pack(">BBHH", 5, self.buttons, max(0, x), max(0, y)))
@@ -256,6 +262,7 @@ class VNC:
         self.pointer(x1, y1, 0)
 
     def key_event(self, sym: int, down: bool):
+        access.check_address(*self.address)
         self.sock.sendall(struct.pack(">BBxxI", 4, 1 if down else 0, sym))
 
     def key(self, name: str, mods: tuple[str, ...] = ()):

@@ -10,7 +10,7 @@ import threading
 import time
 import traceback
 
-from . import __version__, jobs, update
+from . import __version__, access, jobs, update
 from .ops import OPS, Image, OpError, REQUIRED
 
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -23,7 +23,10 @@ INSTRUCTIONS = (
     "as projects: `projects`, `project_select`, `project_run` (upload + launch in the "
     "project's Mac folder, logs collected), `project_status`. The agent is updated "
     "automatically when it differs from this checkout; `framework_update` pulls, tests, "
-    "rebuilds and rolls out bug fixes of macdbg itself.")
+    "rebuilds and rolls out bug fixes of macdbg itself. A Mac can be in use: `mac_access` shows the "
+    "user's tick (stop using that Mac until the user clears it, never work around it) and the "
+    "claims of other sessions; reserve a Mac for a series of tests with `mac_claim`, then "
+    "`mac_release`.")
 
 _JSON_TYPES = {str: "string", int: "integer", float: "number", bool: "boolean", list: "array"}
 
@@ -76,7 +79,7 @@ class Server:
             self.active += 1
         try:
             result = spec.func(**arguments)
-        except OpError as error:
+        except (OpError, access.MacInUse) as error:
             return {"content": [{"type": "text", "text": str(error)}], "isError": True}
         except Exception as error:
             return {"content": [{"type": "text", "text": f"{type(error).__name__}: {error}\n"

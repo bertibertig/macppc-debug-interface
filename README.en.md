@@ -236,6 +236,30 @@ Passwords as `${VAR}` from the environment. The machines from
 `~/.config/classic-mac-hardware/machines.json` are merged in underneath
 (`targets_import` only creates the shell, passwords are not copied).
 
+### Who is using the Mac? (tick and claims)
+
+**Your tick.** The TUI shows a box in front of every Mac: space (or `h`) =
+"I am using this Mac". While it is set, no Claude session, script or job gets
+on that Mac; what is running stops at its next command (a program already
+started keeps running on the Mac). It beats everything else, covers all
+targets of the same Mac (same `machine` or same address) and stays until you
+clear it. Only you can change it: in the TUI or in a terminal, not via MCP.
+You yourself still get on the Mac.
+
+```bash
+macdbg in_use on --target powermacG4 --note "testing myself"
+macdbg in_use off --target powermacG4
+macdbg in_use free --target powermacG4   # take away the claims of all sessions (TUI: y)
+```
+
+**Claims.** Below that, sessions can reserve a Mac: `mac_claim` (minutes,
+note; `scope=session` this session only, `scope=project` every session of the
+port; `wait` waits until it is free), `mac_release` gives it back,
+`mac_access` shows who has it. Jobs and autotests reserve their Mac by
+themselves while they run. Others are refused with a clear message. The state
+is in `access.json` next to `targets.json`. MCP servers already running know
+the lock only after a restart.
+
 ## Projects and updates
 
 Ports are registered as projects (target, folder and app name on the Mac,

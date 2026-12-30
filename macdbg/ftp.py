@@ -14,6 +14,8 @@ import socket
 import time
 from dataclasses import dataclass
 
+from . import access
+
 MONTHS = {m: i for i, m in enumerate(
     "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(), 1)}
 
@@ -85,6 +87,7 @@ class MacFTP:
                  root: str = "", timeout: float = 60.0, encoding: str = "mac_roman", attempts: int = 3,
                  connect_timeout: float = 10.0):
         self.host, self.port, self.root = host, port, root.rstrip("/")
+        self.allowed()
         # Connect + login are side-effect free: retry them with a short timeout
         # (a busy classic Mac or QEMU's user networking sometimes stalls a new
         # connection), then use the full timeout for the real work.
@@ -106,6 +109,10 @@ class MacFTP:
         self._features: set[str] | None = None
 
     # --- helpers -----------------------------------------------------------------
+    def allowed(self):
+        """Before every command: the user may take the Mac at any time."""
+        access.check_address(self.host, self.port)
+
     def path(self, remote: str) -> str:
         remote = remote or "/"
         if not remote.startswith("/"):
@@ -141,6 +148,7 @@ class MacFTP:
 
     # --- operations --------------------------------------------------------------
     def list(self, remote: str = "/") -> list[Entry]:
+        self.allowed()
         path = self.path(remote)
         lines: list[str] = []
         if "MLSD" in self.features():
@@ -153,6 +161,7 @@ class MacFTP:
         return sorted((e for e in entries if e), key=lambda e: (not e.is_dir, e.name.lower()))
 
     def size(self, remote: str) -> int | None:
+        self.allowed()
         try:
             self.ftp.voidcmd("TYPE I")
             return self.ftp.size(self.path(remote))
@@ -166,6 +175,7 @@ class MacFTP:
     def get(self, remote: str, local: str | None = None, offset: int = 0,
             fork: str = "DATA") -> bytes | int:
         """Downloads; returns bytes (local=None) or the byte count."""
+        self.allowed()
         self.fork_mode(fork)
         try:
             sink = io.BytesIO() if local is None else open(local, "r+b" if offset else "wb")
@@ -184,18 +194,25 @@ class MacFTP:
     def put(self, data: bytes | str, remote: str, fork: str = "DATA", append: bool = False,
             callback=None) -> int:
         """Uploads bytes or a local file path; callback(bytes) after each block."""
+        self.allowed()
+
+        def block(data):
+            self.allowed()
+            if callback:
+                callback(len(data))
         self.fork_mode(fork)
         try:
             source = io.BytesIO(data) if isinstance(data, bytes) else open(data, "rb")
             with source:
                 self.ftp.storbinary(f"{'APPE' if append else 'STOR'} {self.path(remote)}", source,
-                                    blocksize=32768, callback=callback and (lambda b: callback(len(b))))
+                                    blocksize=32768, callback=block)
                 return source.tell()
         finally:
             if fork != "DATA":
                 self.fork_mode("DATA")
 
     def delete(self, remote: str, recursive: bool = False):
+        self.allowed()
         path = self.path(remote)
         try:
             self.ftp.delete(path)
@@ -212,6 +229,7 @@ class MacFTP:
         self.ftp.rmd(path)
 
     def mkdir(self, remote: str, parents: bool = True):
+        self.allowed()
         path = self.path(remote)
         if not parents:
             self.ftp.mkd(path)
@@ -225,14 +243,17 @@ class MacFTP:
                 pass
 
     def rename(self, old: str, new: str):
+        self.allowed()
         self.ftp.rename(self.path(old), self.path(new))
 
     def site(self, command: str) -> str:
+        self.allowed()
         reply = self.ftp.sendcmd(f"SITE {command}")
         return _strip_reply(reply)
 
     def site_raw(self, command: str) -> str:
         """Unprocessed (multi-line) reply, codes included."""
+        self.allowed()
         return self.ftp.sendcmd(f"SITE {command}")
 
 

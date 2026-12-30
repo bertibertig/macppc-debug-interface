@@ -17,7 +17,7 @@ import threading
 import time
 import urllib.request
 
-from . import config, image, jobs, runs, update, wol
+from . import access, config, image, jobs, runs, update, wol
 from . import ops_debug as dbg
 from .ops import REQUIRED, TARGET, OpError, Param, _has, _target, agent, op
 from .ops_projects import (PROJECT, _auto_update, _collect_logs, _project, _rpath, crash_info,
@@ -331,6 +331,7 @@ def _http(url: str):
 
 
 def power(t, action: str) -> str:
+    access.check(t)
     cfg = t.get("power")
     if not cfg:
         raise OpError(f"target {t['id']} has no 'power' entry")

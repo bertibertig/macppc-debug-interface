@@ -12,11 +12,13 @@ import threading
 import time
 import traceback
 
-from . import __version__, config, ftpd, ops, update
+from . import __version__, access, config, ftpd, ops, update
 
 ACTIONS = [
     ("p", "Ping / status", "status"),
     ("w", "Watch all targets", "watch"),
+    ("h", "I use this Mac", "in_use"),
+    ("y", "Free claims", "free"),
     ("t", "Run self-test", "selftest"),
     ("i", "System info", "sysinfo"),
     ("o", "Processes", "ps"),
@@ -45,6 +47,7 @@ class TUI:
         self.lock = threading.Lock()
         self.targets: dict[str, dict] = {}
         self.state: dict[str, dict] = {}
+        self.access: dict[str, dict] = {}  # access.view per target, read for every picture
         self.selected = 0
         self.busy = ""
         self.job = None  # background job whose progress the footer shows
@@ -106,6 +109,11 @@ class TUI:
             s.addstr(0, 0, "Terminal too small (need 70x20)")
             s.refresh()
             return
+        try:
+            self.access = {name: access.view(t) for name, t in self.targets.items()}
+        except (OSError, ValueError) as error:
+            self.access = {}
+            self.say(f"access.json: {error}", 2)
         title = f" macdbg {__version__}  PowerPC Mac test & debug "
         s.addstr(0, 0, title.ljust(width), curses.color_pair(8) | curses.A_BOLD)
         ftp = ftpd.BACKGROUND.status()
@@ -133,7 +141,8 @@ class TUI:
                     or st.get("ftp", {}).get("open") or st.get("ssh", {}).get("open")
                 mark, colour = ("●", 1) if up else (("◐", 3) if st.get("ping") else ("○", 2))
             attr = curses.color_pair(7) if first + row == self.selected else 0
-            label = f" {name[:18]:<18} {('OS ' + t.get('os', ''))[:12]:<12}"
+            box = "[x]" if self.access.get(name, {}).get("user") else "[ ]"
+            label = f" {box} {name[:18]:<18} {('OS ' + t.get('os', ''))[:10]:<10}"
             s.addstr(3 + row, 1, mark, curses.color_pair(colour))
             s.addstr(3 + row, 2, label[:left - 3], attr)
         top = 4 + shown
@@ -144,6 +153,10 @@ class TUI:
             st = self.state.get(self.current, {})
             s.addstr(top, 1, "DETAILS", curses.A_BOLD)
             lines = [f"host   {t.get('host', '')}"]
+            use = self.access.get(self.current, {})
+            if use.get("user"):
+                lines.append("in use by you: no session gets on")
+            lines += use.get("claims", [])
             for backend, default in (("agent", 2121), ("launchappl", 1984), ("ftp", 21), ("ssh", 22)):
                 if isinstance(t.get(backend), dict):
                     port = t[backend].get("port", default)
@@ -177,7 +190,7 @@ class TUI:
             visible = self.log[-(height - 5):]
         for row, (line, colour) in enumerate(visible):
             s.addstr(3 + row, left + 2, line[:width - left - 3], curses.color_pair(colour))
-        footer = " ↑↓ target  keys: action  q quit "
+        footer = " ↑↓ target  space: I use this Mac  keys: action  q quit "
         bar = self.progress_bar(width - len(footer) - 2)
         if bar:
             footer = f" {bar}"
@@ -321,6 +334,8 @@ class TUI:
     def watch_loop(self):
         while self.watch:
             for name in list(self.names):
+                if self.access.get(name, {}).get("user"):
+                    continue  # nothing disturbs the user there
                 try:
                     self.state[name] = ops.op_status(name)
                 except Exception as error:
@@ -329,6 +344,23 @@ class TUI:
                 if not self.watch:
                     return
                 time.sleep(0.5)
+
+    def do_in_use(self):
+        """The user's tick on this Mac (all targets on the same Mac show it)."""
+        name = self.need_target()
+        if not name:
+            return
+        t = self.targets[name]
+        on = not access.user_has(t)
+        access.set_user(t, on)
+        self.say(f"{name}: in use by you - sessions, scripts and jobs are kept off, running ones stop"
+                 if on else f"{name}: free for sessions again", 3 if on else 1)
+
+    def do_free(self):
+        name = self.need_target()
+        if name:
+            count = access.release(self.targets[name], everyone=True)
+            self.say(f"{name}: {count} claim(s) taken away", 3)
 
     def do_selftest(self):
         name = self.need_target()
@@ -695,7 +727,7 @@ class TUI:
         if key in (curses.KEY_DOWN, "j"):
             self.selected = min(max(0, len(self.names) - 1), self.selected + 1)
             return True
-        action = next((a[2] for a in ACTIONS if a[0] == key), None)
+        action = "in_use" if key == " " else next((a[2] for a in ACTIONS if a[0] == key), None)
         if action == "quit":
             return False
         name = self.current
@@ -706,6 +738,10 @@ class TUI:
             self.say(f"watch {'on' if self.watch else 'off'}", 3)
             if self.watch:
                 threading.Thread(target=self.watch_loop, daemon=True).start()
+        elif action == "in_use":
+            self.do_in_use()
+        elif action == "free":
+            self.do_free()
         elif action == "selftest":
             self.run("self-test", self.do_selftest)
         elif action == "sysinfo" and self.need_target():
@@ -783,5 +819,6 @@ class TUI:
 
 def main() -> int:
     os.environ.setdefault("ESCDELAY", "50")
+    access.ACT_AS_USER = True
     curses.wrapper(lambda screen: TUI(screen).loop())
     return 0

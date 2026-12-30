@@ -22,7 +22,7 @@ import re
 import subprocess
 import time
 
-from . import image, jobs, runs
+from . import access, image, jobs, runs
 from .ops import REACH, REQUIRED, OpError, Param, _has, _target, agent, op, reach
 from .ops_projects import (PROJECT, _auto_update, _project, _rpath, crash_info, launch_project,
                            quit_app)
@@ -177,8 +177,15 @@ def wait_for_app(t, psn, log_remote=None, max_wait=900.0, grace=30.0, progress=N
     return out
 
 
-def run_autotest(t, p, script, binary, overrides=(), out_dir=None, max_wait=900.0,
-                 capture=0, sync=True, progress=None) -> dict:
+def run_autotest(t, p, script, binary, *args, **kwargs) -> dict:
+    """_run_autotest with the Mac reserved meanwhile (the ports' tools/machw.py
+    calls this without a job)."""
+    with access.using(t, f"autotest {os.path.basename(script)}"):
+        return _run_autotest(t, p, script, binary, *args, **kwargs)
+
+
+def _run_autotest(t, p, script, binary, overrides=(), out_dir=None, max_wait=900.0,
+                  capture=0, sync=True, progress=None) -> dict:
     """One scripted run; returns the summary (also stored in a run record)."""
     say = progress or (lambda text: None)
     base = p.get("repo")

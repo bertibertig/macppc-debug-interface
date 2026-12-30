@@ -23,6 +23,7 @@ import struct
 import subprocess
 import time
 
+from . import access
 from .macbinary import MacFile, load_app
 
 LAUNCH_APP = 1
@@ -47,6 +48,7 @@ def _recv_exact(sock: socket.socket, n: int) -> bytes:
 def probe(host: str, port: int = 1984, timeout: float = 2.0) -> bool:
     """True if the port accepts a connection. Note: a probe connection that
     sends nothing is harmless; the server resets to its command state."""
+    access.check_address(host, port)
     try:
         with socket.create_connection((host, port), timeout=timeout):
             return True
@@ -67,6 +69,7 @@ def run(host: str, app: MacFile | str, port: int = 1984, upgrade: bool = False,
     say = progress or (lambda message: None)
     sock = None
     for attempt in range(1, connect_attempts + 1):
+        access.check_address(host, port)
         try:
             sock = socket.create_connection((host, port), timeout=10)
             break

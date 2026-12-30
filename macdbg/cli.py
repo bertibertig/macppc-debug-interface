@@ -2,6 +2,7 @@
 
 Extra commands: `macdbg mcp` (MCP stdio server), `macdbg ftpd_serve`
 (foreground host FTP server), `macdbg tui` (setup/ping/test UI),
+`macdbg in_use on|off|free` (the user's own tick on a Mac),
 `macdbg help`.
 """
 
@@ -12,8 +13,8 @@ import json
 import sys
 import time
 
-from . import __version__, ftpd
-from .ops import OPS, Image, OpError
+from . import __version__, access, config, ftpd
+from .ops import OPS, TARGET, Image, OpError
 
 
 def _bool(text: str) -> bool:
@@ -52,6 +53,12 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--readonly", action="store_true")
     serve.add_argument("--pasv-low", type=int, default=0)
     serve.add_argument("--pasv-high", type=int, default=0)
+    use = sub.add_parser("in_use", help="[access] your own tick: 'I am using this Mac' keeps every "
+                         "session, script and job off it")
+    use.add_argument("state", choices=["on", "off", "free"],
+                     help="on/off = the tick; free = take away the claims of all sessions")
+    use.add_argument("--target", default=None, help=TARGET.help)
+    use.add_argument("--note", default="", help="shown to those who are refused")
     sub.add_parser("tui", help="interactive setup / ping / test UI")
     return parser
 
@@ -129,6 +136,18 @@ def main(argv=None) -> int:
     if args._op == "tui":
         from .tui import main as tui_main
         return tui_main()
+    if args._op == "in_use":
+        try:
+            t = config.target(args.target)
+            if args.state == "free":
+                access.release(t, everyone=True)
+            else:
+                access.set_user(t, args.state == "on", args.note)
+            show({t["id"]: access.view(t)}, args.json)
+            return 0
+        except (access.MacInUse, config.ConfigError) as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
     if args._op == "ftpd_serve":
         server, state = ftpd.make_server(args.root, args.host, args.port, user=args.user,
                                          password=args.password, writable=not args.readonly,
@@ -172,7 +191,7 @@ def main(argv=None) -> int:
                 result = {**result, "job": handle.as_dict()} if "job" in result else handle.as_dict()
         show(result, args.json)
         return 0
-    except OpError as error:
+    except (OpError, access.MacInUse) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:

@@ -8,6 +8,8 @@ import threading
 import time
 import traceback
 
+from . import access, config
+
 _counter = itertools.count(1)
 _jobs: dict[str, "Job"] = {}
 _lock = threading.Lock()
@@ -22,6 +24,7 @@ class Job:
         self.result = None
         self.error: str | None = None
         self.log: list[str] = []
+        self.claims: list[tuple[dict, str]] = []  # the Macs, reserved while it runs
         self.said = 0  # lines ever logged (the log keeps the last 200)
         self.progress: dict | None = None  # x/y meter of a long copy (set_progress)
         self.thread = threading.Thread(target=self._run, args=(func, args, kwargs), daemon=True)
@@ -44,6 +47,8 @@ class Job:
             self.say(traceback.format_exc(limit=3))
         finally:
             self.finished = time.time()
+            for t, claim in self.claims:
+                access.release(t, claim)
 
     @property
     def state(self) -> str:
@@ -60,6 +65,15 @@ class Job:
 
 def start(kind: str, target: str, func, *args, **kwargs) -> Job:
     job = Job(kind, target, func, args, kwargs)
+    known = config.all_targets()
+    try:
+        for name in target.split(","):  # project_matrix runs on several
+            if name in known:
+                job.claims.append((known[name], access.claim(known[name], note=f"{kind} is running", job=True)))
+    except access.MacInUse:
+        for t, claim in job.claims:
+            access.release(t, claim)
+        raise
     with _lock:
         _jobs[job.id] = job
     job.thread.start()

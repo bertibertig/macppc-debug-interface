@@ -15,7 +15,7 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 
-from . import config, ftpd, image, jobs, launchappl, macbinary, runs
+from . import access, config, ftpd, image, jobs, launchappl, macbinary, runs
 from .ftp import MacFTP, hfs_problems, local_tree
 from .ssh import SSHTarget
 
@@ -158,6 +158,7 @@ def _ssh_path(t, remote):
 
 
 def _port_open(host, port, timeout=1.5) -> bool:
+    access.check_address(host, port)
     try:
         with socket.create_connection((host, port), timeout=timeout):
             return True
@@ -176,6 +177,7 @@ REACH = {
 
 def reach(host, port, timeout=5.0) -> str:
     """How far one gets: ok | refused | deaf | gone (see REACH)."""
+    access.check_address(host, port)
     try:
         with socket.create_connection((host, port), timeout=timeout) as conn:
             conn.settimeout(timeout)
@@ -187,6 +189,7 @@ def reach(host, port, timeout=5.0) -> str:
 
 
 def _ping(host) -> bool:
+    access.check_address(host)
     try:
         return subprocess.run(["ping", "-c1", "-W1", host], capture_output=True,
                               timeout=5).returncode == 0
@@ -938,6 +941,7 @@ def op_agent_deploy(target=None, method="launchappl", binary=None, remote="/MacD
     return {"uploaded": staging, "reply": reply}
 
 
+from . import ops_access  # noqa: E402,F401  (who uses which Mac)
 from . import ops_projects  # noqa: E402,F401  (registers project and framework ops)
 from . import ops_debug  # noqa: E402,F401  (debug channel, profiler, input replay)
 from . import ops_test  # noqa: E402,F401  (scenarios, screen compare, state, matrix, video, power)

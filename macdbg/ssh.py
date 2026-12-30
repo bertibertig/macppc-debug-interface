@@ -13,6 +13,8 @@ import shlex
 import subprocess
 from pathlib import Path
 
+from . import access
+
 LEGACY_OPTIONS = [
     # Tiger's sshd offers group-exchange-sha1 / group1-sha1 only
     "-oKexAlgorithms=+diffie-hellman-group-exchange-sha1,diffie-hellman-group14-sha1,"
@@ -56,6 +58,7 @@ class SSHTarget:
 
     def run(self, command: str, input_bytes: bytes | None = None, timeout: float | None = 120,
             check: bool = False) -> subprocess.CompletedProcess:
+        access.check_address(self.host, self.port)
         # stdin from /dev/null unless we send data: a backgrounded ssh that
         # reads the terminal is stopped (SIGTTIN) and never returns
         proc = subprocess.run(["ssh", *self.options, self.dest, command], input=input_bytes,
