@@ -2,7 +2,8 @@
 
 The user's tick ("I am using this Mac", TUI key space, `macdbg in_use on`)
 beats everything: while it is set no session, script or job reaches the Mac.
-Only the user sets and clears it; there is no MCP tool for it.
+Only the user sets and clears it, here or at the Mac itself; there is no MCP
+tool for it.
 
 Below it are claims: a session (or a whole port, scope=project) reserves a
 Mac for some minutes, a running job for as long as it runs. Others are
@@ -11,12 +12,22 @@ refused until the claim is released or over.
 The check sits in the connections (FTP/agent, ssh, VNC, LaunchAPPL, port
 probes), before every command, so it also stops what already runs. State:
 access.json next to targets.json, shared by all macdbg processes of this host.
+
+At the Mac: agents from 0.4.0 on show tick and claims below their log, and the
+user can set the tick and cancel the claims there. Every new connection to an
+agent brings both sides in step (sync), as does the TUI every few seconds; the
+agent itself refuses everybody but the user while the tick is set. For each
+agent we remember the tick both sides last agreed on ("agreed"), so that a
+change on either side is told from the old state on the other. A session whose
+claim the user took away is barred until it claims the Mac again.
 """
 
 from __future__ import annotations
 
 import contextlib
 import fcntl
+import ftplib
+import hashlib
 import itertools
 import json
 import os
@@ -29,6 +40,10 @@ ACT_AS_USER = False  # the TUI: what is done there, the user does
 _LOOPBACK = ("127.0.0.1", "localhost", "::1")
 _BACKENDS = ("agent", "ftp", "ssh", "vnc", "launchappl")
 _counter = itertools.count(1)
+_asked: dict[str, float] = {}  # when a refusal last made us ask the Mac
+BARRED_FOR = 24 * 3600
+AGENT_SINCE = (0, 4, 0)
+SHOWN = 6  # claims the agent has room for
 
 
 class MacInUse(RuntimeError):
@@ -58,8 +73,10 @@ def _edit():
         state = _load()
         for mac in state.values():
             mac["claims"] = [c for c in mac.get("claims", []) if _live(c)]
+            mac["barred"] = [b for b in mac.get("barred", []) if b["at"] > time.time() - BARRED_FOR]
         yield state
-        state = {k: v for k, v in state.items() if v.get("user") or v.get("claims")}
+        state = {k: {name: value for name, value in mac.items() if value} for k, mac in state.items()}
+        state = {k: mac for k, mac in state.items() if mac}
         with open(path + ".tmp", "w", encoding="utf-8") as handle:
             json.dump(state, handle, indent=1)
         os.replace(path + ".tmp", path)
@@ -74,7 +91,7 @@ def mac_key(t: dict) -> str:
     return t.get("machine") or t.get("host") or t["id"]
 
 
-def _key_of_address(host: str, port: int | None) -> str | None:
+def key_of_address(host: str, port: int | None) -> str | None:
     for t in config.all_targets().values():
         for backend in _BACKENDS:
             b = t.get(backend)
@@ -128,13 +145,18 @@ def _mine(claim: dict, me: dict) -> bool:
     return claim.get("scope") == "project" and bool(me["project"]) and claim["project"] == me["project"]
 
 
-def describe(claim: dict) -> str:
-    who = claim.get("project") or "a session"
+def _who(claim: dict) -> str:
     if claim["session"] == "user":
-        who = "the user's own job"
-    elif claim.get("scope") != "project":
-        who += f" (session {claim['session'][:8]})"
-    text = f"{who}: {claim.get('note') or 'reserved'}"
+        return "the user's own job"
+    session = claim["session"]
+    session = session if session.startswith("process ") else f"session {session[:8]}"
+    if not claim.get("project"):
+        return session
+    return claim["project"] + ("" if claim.get("scope") == "project" else f" ({session})")
+
+
+def describe(claim: dict) -> str:
+    text = f"{_who(claim)}: {claim.get('note') or 'reserved'}"
     if claim.get("until"):
         text += f", {max(1, round((claim['until'] - time.time()) / 60))} min left"
     return text
@@ -149,7 +171,10 @@ def _refusal(key: str, state: dict, me: dict) -> str | None:
     if mac.get("user"):
         note = mac["user"].get("note")
         return (f"{key} is in use by the user" + (f" ({note})" if note else "") +
-                " - do not use it until the user unticks it in the TUI (or `macdbg in_use off`)")
+                " - do not use it until the user unticks it at the Mac, in the TUI or with `macdbg in_use off`")
+    if any(_mine(b, me) for b in mac.get("barred", [])):
+        return (f"the user took {key} away from this session (reservation cancelled) - stop what you do there "
+                "and ask the user; only when the user agrees, start again with mac_claim")
     others = [c for c in mac.get("claims", []) if _live(c) and not _mine(c, me)]
     if others:
         return (f"{key} is reserved by " + "; ".join(describe(c) for c in others) +
@@ -164,21 +189,161 @@ def check_address(host: str, port: int | None = None):
     state = _load()
     if not state:
         return
-    key = _key_of_address(host, port)
+    key = key_of_address(host, port)
     if key is None:
         return
-    refusal = _refusal(key, state, caller())
-    if refusal:
-        raise MacInUse(refusal)
+    if _refusal(key, state, caller()):
+        _ask_mac(key)
+        refusal = _refusal(key, _load(), caller())
+        if refusal:
+            raise MacInUse(refusal)
 
 
 def check(t: dict):
     """The same for a target (what does not go to its address: power, wake)."""
     if is_user():
         return
-    refusal = _refusal(mac_key(t), _load(), caller())
-    if refusal:
-        raise MacInUse(refusal)
+    key = mac_key(t)
+    if _refusal(key, _load(), caller()):
+        _ask_mac(key)
+        refusal = _refusal(key, _load(), caller())
+        if refusal:
+            raise MacInUse(refusal)
+
+
+# ----------------------------------------------------------------------------------
+# in step with the Mac
+# ----------------------------------------------------------------------------------
+
+def has_panel(welcome: str) -> bool:
+    """The agent behind this greeting knows SITE ACCESS."""
+    word = welcome.partition("MacDbgAgent ")[2].split(" ")[0]
+    try:
+        return tuple(int(n) for n in word.split(".")) >= AGENT_SINCE
+    except ValueError:
+        return False
+
+
+def refusal_of(reply: str) -> str | None:
+    """What the agent's refusal means, None for any other reply."""
+    if "MACDBG-IN-USE" in reply:
+        return "the user has ticked this Mac at the Mac itself - do not use it until the user clears the tick"
+    if "MACDBG-CANCELLED" in reply:
+        return ("the user cancelled the reservation at the Mac - stop what you do there and ask the user; "
+                "only when the user agrees, start again with mac_claim")
+    return None
+
+
+def _revision(claims: list[dict]) -> str:
+    text = json.dumps([[c["id"], c.get("until"), c.get("note"), c.get("scope")] for c in claims])
+    return hashlib.sha1(text.encode()).hexdigest()[:12] if claims else "empty"
+
+
+def _bar(mac: dict, claim: dict):
+    if claim["session"] != "user":
+        mac.setdefault("barred", []).append({"session": claim["session"], "project": claim.get("project", ""),
+                                             "scope": claim.get("scope"), "at": time.time()})
+
+
+def sync(ftp: ftplib.FTP, key: str):
+    """Tick and claims over an open agent connection: takes over what the user
+    changed at the Mac and sends it what changed here."""
+    told = {"cancelled": []}
+    for line in ftp.sendcmd("SITE ACCESS").splitlines()[1:-1]:
+        name, _, value = line.strip().partition("=")
+        if name == "cancelled":
+            told[name].append(value)
+        else:
+            told[name] = value
+    at_mac, agent_id = told.get("user") == "1", told.get("id", "")
+
+    def in_step(state):
+        mac = state.get(key, {})
+        return (mac.get("agreed", {}).get(agent_id) == at_mac == bool(mac.get("user"))
+                and not any(c["id"] in told["cancelled"] for c in mac.get("claims", [])))
+    if not in_step(_load()):
+        with _edit() as state:
+            mac = state.setdefault(key, {})
+            agreed, here = mac.setdefault("agreed", {}), bool(mac.get("user"))
+            # never met before: whoever has the tick set is right
+            tick = (at_mac or here) if agent_id not in agreed else at_mac if at_mac != agreed[agent_id] else here
+            if tick and not here:
+                mac["user"] = {"since": time.time(), "note": "ticked at the Mac"}
+            elif not tick:
+                mac.pop("user", None)
+            if tick == at_mac:
+                agreed[agent_id] = tick
+            for claim in [c for c in mac.get("claims", []) if c["id"] in told["cancelled"]]:
+                mac["claims"].remove(claim)
+                _bar(mac, claim)
+        if tick != at_mac:
+            with contextlib.suppress(ftplib.error_perm):  # changed there meanwhile: next time
+                ftp.sendcmd(f"SITE ACCESS TICK {int(at_mac)} {int(tick)}")
+                with _edit() as state:
+                    state.setdefault(key, {}).setdefault("agreed", {})[agent_id] = tick
+    claims = [c for c in _load().get(key, {}).get("claims", []) if _live(c)][:SHOWN]
+    revision = _revision(claims)
+    if revision != told.get("rev") or told["cancelled"]:
+        now = time.time()
+        ftp.sendcmd(f"SITE ACCESS LIST {revision} {len(claims)}")
+        for index, claim in enumerate(claims):
+            left = max(1, round(claim["until"] - now)) if claim.get("until") else 0
+            fields = [int(index == len(claims) - 1), claim["id"], left, max(0, round(now - claim["since"])),
+                      _plain(_who(claim), 47), _plain(claim.get("note") or "reserved", 71)]
+            ftp.sendcmd("SITE ACCESS CLAIM " + "\t".join(str(f) for f in fields))
+
+
+def _plain(text: str, length: int) -> str:
+    text = " ".join(text.split()).encode("mac_roman", "replace").decode("mac_roman")
+    return text[:length]
+
+
+def _agents_of(key: str) -> list[dict]:
+    seen, out = set(), []
+    for t in config.all_targets().values():
+        if mac_key(t) == key and isinstance(t.get("agent"), dict):
+            address = (t["agent"].get("host", t.get("host")), t["agent"].get("port", 2121))
+            if address not in seen:
+                seen.add(address)
+                out.append(t)
+    return out
+
+
+def exchange(key: str, timeout: float = 3.0) -> str:
+    """Brings the Mac in step over a connection of its own that does nothing
+    else: ok, old (agent without the panel) or away. Never raises for a Mac
+    that does not answer."""
+    result = "away"
+    for t in _agents_of(key):
+        a = t["agent"]
+        ftp = ftplib.FTP(timeout=timeout, encoding="mac_roman")
+        try:
+            ftp.connect(a.get("host", t.get("host")), a.get("port", 2121))
+            if not has_panel(ftp.getwelcome()):
+                result = "old"
+                continue
+            ftp.login(a.get("user", "macdbg"), a.get("password", "") or "macdbg@")
+            sync(ftp, key)
+            ftp.quit()
+            return "ok"
+        except (OSError, EOFError, ftplib.Error):
+            continue
+        finally:
+            ftp.close()
+    return result
+
+
+def _ask_mac(key: str):
+    """Before a refusal: the user may have cleared it at the Mac."""
+    if time.time() - _asked.get(key, 0) < 5:
+        return
+    _asked[key] = time.time()
+    exchange(key)
+
+
+def publish(t: dict):
+    """Shows a change made here at the Mac at once, if it answers."""
+    exchange(mac_key(t))
 
 
 # ----------------------------------------------------------------------------------
@@ -208,6 +373,9 @@ def claim(t: dict, minutes: float | None = None, note: str = "", scope: str = "s
     key, me, end = mac_key(t), caller(), time.time() + wait
     while True:
         with _edit() as state:
+            if not job and me["session"] != "user":  # asks for it anew: no longer barred
+                mac = state.get(key, {})
+                mac["barred"] = [b for b in mac.get("barred", []) if not _mine(b, me)]
             refusal = None if me["session"] == "user" else _refusal(key, state, me)
             if refusal is None:
                 entry = {**me, "id": f"{os.getpid()}-{next(_counter)}", "scope": scope, "note": note,
@@ -221,6 +389,9 @@ def claim(t: dict, minutes: float | None = None, note: str = "", scope: str = "s
                     claims[:] = [c for c in claims if c.get("pid") or c["session"] != me["session"]]
                 claims.append(entry)
                 return entry["id"]
+        _ask_mac(key)
+        if _refusal(key, _load(), me) is None:
+            continue
         if time.time() >= end:
             raise MacInUse(refusal)
         time.sleep(min(2.0, max(0.1, end - time.time())))
@@ -228,12 +399,16 @@ def claim(t: dict, minutes: float | None = None, note: str = "", scope: str = "s
 
 def release(t: dict, claim_id: str | None = None, everyone: bool = False) -> int:
     """Gives back one claim, or the caller's reservations (not its running
-    jobs); everyone: the user takes all of them away."""
+    jobs); everyone: the user takes all of them away, and their sessions stop."""
     if everyone and not is_user():
         raise MacInUse("only the user takes away the claims of others")
     me = caller()
     with _edit() as state:
-        claims = state.get(mac_key(t), {}).get("claims", [])
+        mac = state.get(mac_key(t), {})
+        claims = mac.get("claims", [])
+        if everyone:
+            for c in claims:
+                _bar(mac, c)
         keep = [c for c in claims if not (
             everyone or (c["id"] == claim_id if claim_id else not c.get("pid") and _mine(c, me)))]
         gone = len(claims) - len(keep)
@@ -249,6 +424,7 @@ def using(t: dict, note: str):
         yield
     finally:
         release(t, claim_id)
+        publish(t)
 
 
 def view(t: dict) -> dict:

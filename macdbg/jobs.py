@@ -49,6 +49,7 @@ class Job:
             self.finished = time.time()
             for t, claim in self.claims:
                 access.release(t, claim)
+                access.publish(t)
 
     @property
     def state(self) -> str:

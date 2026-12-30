@@ -5,6 +5,7 @@ Paths on the wire are Mac Roman bytes; this module speaks str to callers.
 
 from __future__ import annotations
 
+import contextlib
 import ftplib
 import io
 import os
@@ -80,6 +81,19 @@ def parse_list_line(line: str) -> Entry | None:
     return None
 
 
+class _FTP(ftplib.FTP):
+    """ftplib, but the agent's "the user uses this Mac" is MacInUse."""
+
+    def getresp(self):
+        try:
+            return super().getresp()
+        except ftplib.error_temp as error:
+            reason = access.refusal_of(str(error))
+            if reason:
+                raise access.MacInUse(reason) from None
+            raise
+
+
 class MacFTP:
     """A thin, robust wrapper around ftplib for Mac FTP servers."""
 
@@ -92,7 +106,7 @@ class MacFTP:
         # (a busy classic Mac or QEMU's user networking sometimes stalls a new
         # connection), then use the full timeout for the real work.
         for attempt in range(attempts):
-            self.ftp = ftplib.FTP(timeout=min(timeout, connect_timeout), encoding=encoding)
+            self.ftp = _FTP(timeout=min(timeout, connect_timeout), encoding=encoding)
             try:
                 self.ftp.connect(host, port)
                 self.welcome = self.ftp.getwelcome()
@@ -107,11 +121,41 @@ class MacFTP:
         self.ftp.timeout = timeout
         self.ftp.set_pasv(True)
         self._features: set[str] | None = None
+        try:
+            self._step()
+        except BaseException:
+            self.ftp.close()
+            raise
 
     # --- helpers -----------------------------------------------------------------
     def allowed(self):
         """Before every command: the user may take the Mac at any time."""
         access.check_address(self.host, self.port)
+
+    def _step(self):
+        """In step with what the user set at the Mac, before anything else."""
+        if not access.has_panel(self.welcome):
+            return
+        if access.is_user():
+            self.ftp.sendcmd("SITE ACCESS USER")
+        key = access.key_of_address(self.host, self.port)
+        if key:
+            access.sync(self.ftp, key)
+            self.allowed()
+
+    @contextlib.contextmanager
+    def _transfer(self):
+        """The agent drops the data connection when the user stops a session:
+        its reason waits on the control connection."""
+        try:
+            yield
+        except ConnectionError:
+            self.ftp.sock.settimeout(5)
+            try:
+                self.ftp.getresp()
+            except (OSError, EOFError, ftplib.Error):
+                pass
+            raise
 
     def path(self, remote: str) -> str:
         remote = remote or "/"
@@ -182,8 +226,9 @@ class MacFTP:
             if offset and local is not None:
                 sink.seek(offset)
             with sink:
-                self.ftp.retrbinary(f"RETR {self.path(remote)}", sink.write,
-                                    rest=offset or None)
+                with self._transfer():
+                    self.ftp.retrbinary(f"RETR {self.path(remote)}", sink.write,
+                                        rest=offset or None)
                 if local is None:
                     return sink.getvalue()
                 return sink.tell()
@@ -204,8 +249,9 @@ class MacFTP:
         try:
             source = io.BytesIO(data) if isinstance(data, bytes) else open(data, "rb")
             with source:
-                self.ftp.storbinary(f"{'APPE' if append else 'STOR'} {self.path(remote)}", source,
-                                    blocksize=32768, callback=block)
+                with self._transfer():
+                    self.ftp.storbinary(f"{'APPE' if append else 'STOR'} {self.path(remote)}", source,
+                                        blocksize=32768, callback=block)
                 return source.tell()
         finally:
             if fork != "DATA":

@@ -30,6 +30,9 @@ typedef struct {
     unsigned long lastActivity;
 
     int gotUser, loggedIn;
+    int isUser;            /* SITE ACCESS USER: the tick does not concern it */
+    int quiet;             /* only asked who uses the Mac so far: not in the log */
+    char stopped[80];      /* the answer to everything, once the user stopped it */
     char cwd[PATH_MAX_LEN];
     int fork;
     long rest;
@@ -241,7 +244,7 @@ static void CloseSession(Session *s, const char *why)
     NetCloseEp(&s->ctrl);
     char ip[20];
     NetIPString(s->peerIP, ip);
-    LogLine("session %s closed (%s)", ip, why);
+    if (!s->quiet) LogLine("session %s closed (%s)", ip, why);
     s->used = 0;
     StatusDirty();
 }
@@ -894,6 +897,21 @@ static void Command(Session *s, char *line)
         return;
     }
     if (!s->loggedIn) { Reply(s, "530 Please login with USER and PASS"); return; }
+    if (!strcmp(verb, "SITE") && !strncasecmp(arg, "ACCESS", 6) && (!arg[6] || arg[6] == ' ')) {
+        char *rest = arg + 6;
+        while (*rest == ' ') rest++;
+        if (!strcmp(rest, "USER")) { s->isUser = 1; s->stopped[0] = 0; Reply(s, "200 OK"); }
+        else AccessCommand(rest, ReplyFnAdapter, s);
+        return;
+    }
+    if (s->quiet) {
+        char ip[20];
+        s->quiet = 0;
+        NetIPString(s->peerIP, ip);
+        LogLine("session from %s", ip);
+    }
+    if (!s->isUser && s->stopped[0]) { Reply(s, s->stopped); return; }
+    if (!s->isUser && AccessUserHas()) { Reply(s, "450 MACDBG-IN-USE the user has ticked this Mac"); return; }
     if (s->xfer && strcmp(verb, "ABOR") && strcmp(verb, "STAT")) { Reply(s, "425 Transfer in progress"); return; }
 
     if (!strcmp(verb, "PWD") || !strcmp(verb, "XPWD")) {
@@ -959,6 +977,19 @@ static void Command(Session *s, char *line)
         Reply(s, "214 Standard FTP plus SITE commands; try SITE HELP");
     } else {
         Replyf(s, "502 %s not implemented", verb);
+    }
+}
+
+void NetStopSessions(const char *why)
+{
+    for (int i = 0; i < MAX_SESSIONS; i++) {
+        Session *s = &gSessions[i];
+        if (!s->used || s->isUser) continue;
+        snprintf(s->stopped, sizeof s->stopped, "%s", why);
+        if (s->xfer) {
+            CloseData(s);
+            FinishTransfer(s, s->stopped);
+        }
     }
 }
 
@@ -1090,7 +1121,7 @@ void NetIdle(void)
                 s->lastActivity = gContact = TickCount();
                 gSilentMin = 5;
                 NetIPString(s->peerIP, ip);
-                LogLine("session from %s", ip);
+                s->quiet = 1; /* logged with its first real command */
                 Reply(s, "220 MacDbgAgent " AGENT_VERSION " ready");
                 StatusDirty();
             }

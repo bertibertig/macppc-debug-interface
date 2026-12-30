@@ -31,7 +31,7 @@ native OS X programs.
 |---|---|
 | `macdbg/` | Host tool (Python ≥ 3.10, no dependencies): CLI, MCP server, TUI, native Retro68 LaunchAPPL protocol, FTP client, its own host FTP server, ssh for OS X, run records + commits |
 | `agent/` | **MacDbgAgent** (C, Retro68, PowerPC, Open Transport): its own FTP server for Classic Mac OS with `SITE` extensions for processes, screenshots, mouse/keyboard, system info, self-update, plus a LaunchAPPL-compatible listener (port 1984) that puts apps into the selected project's folder |
-| `dist/MacDbgAgent-0.3.8.bin` | The package for the Mac (MacBinary II) |
+| `dist/MacDbgAgent-0.4.0.bin` | The package for the Mac (MacBinary II) |
 | `tools/macdbg-setup` | Host setup: checks prerequisites, builds the agent, opens the TUI |
 | `docs/CONCEPT.en.md` | Concept, architecture, roadmap ([Deutsch](docs/CONCEPT.md)) |
 | `docs/PROTOCOL.en.md` | Agent protocol (FTP + SITE), LaunchAPPL protocol, image format ([Deutsch](docs/PROTOCOL.md)) |
@@ -70,7 +70,7 @@ FTP server (port 2121), and with its LaunchAPPL listener (port 1984) it also
 replaces LaunchAPPLServer. RumpusFTP/LaunchAPPLServer are only needed for
 the very first transfer (or not at all, via floppy/CD).
 
-1. Get `dist/MacDbgAgent-0.3.8.bin` onto the Mac — one of these ways:
+1. Get `dist/MacDbgAgent-0.4.0.bin` onto the Mac — one of these ways:
    - via a running LaunchAPPLServer: `macdbg agent_deploy --method launchappl`
      (starts the agent directly; LaunchAPPL stays busy while it runs),
    - via RumpusFTP/another FTP server: `macdbg agent_deploy --method ftp`,
@@ -243,8 +243,28 @@ Passwords as `${VAR}` from the environment. The machines from
 on that Mac; what is running stops at its next command (a program already
 started keeps running on the Mac). It beats everything else, covers all
 targets of the same Mac (same `machine` or same address) and stays until you
-clear it. Only you can change it: in the TUI or in a terminal, not via MCP.
-You yourself still get on the Mac.
+clear it. Only you can change it: at the Mac itself, in the TUI or in a
+terminal, not via MCP. You yourself still get on the Mac.
+
+**At the Mac (agent 0.4.0 and later).** Below the log in the agent's window:
+
+![Agent window with the tick and the claims](docs/screenshots/agent-in-use.png)
+
+- "I am using this Mac" is the same tick as in the TUI (also in the File menu,
+  Command-U). The agent enforces it itself: transfers stop at once, LaunchAPPL
+  is refused. It survives a restart and an update.
+- Below it: which port and session has reserved the Mac, how much longer (for
+  jobs: for how long already) and what for.
+- "Cancel" takes the claims away (second click on "Really?" within 5 s). The
+  session concerned is stopped and gets on the Mac again only after a new
+  `mac_claim`; it is told to ask you first. Other sessions may go on at once.
+  TUI `y` does the same.
+
+Both sides are brought in step with every connection, and by an open TUI every
+5 s (every 15 s for a reserved Mac, to disturb measurements little). What you
+change in the TUI shows at the Mac at once if it can be reached, else at the
+next contact. The tick at the Mac also keeps other FTP programs off. The agent
+shows the claims of one Linux host only.
 
 ```bash
 macdbg in_use on --target powermacG4 --note "testing myself"
@@ -514,6 +534,7 @@ an image.
 tools/build-agent.sh      # agent/build/MacDbgAgent.bin
 tools/package.sh          # dist/MacDbgAgent-<version>.bin
 tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU with the agent (ports 12121, 2122-2129, 11984); stop / cycle
+# a second emulator beside it: EMU_ADDR=127.0.0.2 EMU_WORK_DIR=<its own folder>
 ```
 
 ## Tests
@@ -522,7 +543,13 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU with the agent (ports 12121, 21
 python3 -m unittest discover tests
 ```
 
-Status 0.3.9 (2026-12-29, not released yet): 63 host unit tests pass.
+Status 0.4.0 (2026-12-30): 88 host unit tests pass.
+**New: tick and claims in the agent's window**, in step with the TUI. Checked
+in QEMU (Mac OS 9.2.2): tick at the Mac and in the TUI both ways, cancelling
+during an upload, LaunchAPPL refused, tick still set after a power cut and an
+agent update. Not checked on real hardware yet.
+
+Status 0.3.9 (2026-12-29, not released separately): 63 host unit tests pass.
 **Fixed: the Mac answers ping, but the agent no longer answers.** When a
 second connection arrived while the agent accepted a first one, the first
 stayed in the queue for good; after four of these nobody got through any

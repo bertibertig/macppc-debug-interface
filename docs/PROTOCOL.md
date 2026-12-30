@@ -63,6 +63,11 @@ ABOR STAT HELP SITE`. Kein aktiver Modus (`PORT` → 502).
 | `SITE DBG …` | Debug-Bereich, siehe unten |
 | `SITE REC START\|STOP\|DUMP [ab]` | Eingaben aufnehmen, siehe unten |
 | `SITE VERSION` | `MacDbgAgent <version> build <id> PPC OpenTransport` (`id` = Hash der Agent-Quellen) |
+| `SITE ACCESS` | (ab 0.4.0) wer den Mac benutzt: `id=` (diese Agent-Einstellungen), `user=` 0/1 (Häkchen), `rev=` (gezeigte Liste), `cancelled=` je am Mac abgebrochener Reservierung. Geht auch bei gesetztem Häkchen; steht nicht im Protokoll |
+| `SITE ACCESS USER` | diese Verbindung ist die des Benutzers: das Häkchen gilt für sie nicht |
+| `SITE ACCESS TICK alt neu` | Häkchen setzen, nur wenn es noch `alt` ist (sonst 550) |
+| `SITE ACCESS LIST rev n` | neue Liste mit n Reservierungen (0 = keine) folgt |
+| `SITE ACCESS CLAIM last⇥id⇥left⇥since⇥who⇥note` | eine Reservierung, höchstens 6; `left`/`since` in Sekunden, `left=0` = bis der Job endet; `last=1` zeigt die Liste. Alles andere bekommt bei gesetztem Häkchen `450 MACDBG-IN-USE …`, nach „Cancel“ auf bestehenden Verbindungen `450 MACDBG-CANCELLED …` |
 | `SITE LOG [OLD]` | das Protokoll seit dem Start; `OLD` (ab 0.3.9): was der Agent vor seinem letzten Start auf die Platte schrieb (`MacDbgAgent Log.old` in „Preferences“: Programmstarts und -enden, Abstürze, Netzänderungen, `still running, no connection for N min`), übersteht einen Absturz |
 | `SITE BEEP` / `EXIT` / `HELP` | |
 

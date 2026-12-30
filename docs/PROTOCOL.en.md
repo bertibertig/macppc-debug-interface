@@ -63,6 +63,11 @@ ABOR STAT HELP SITE`. No active mode (`PORT` → 502).
 | `SITE DBG …` | Debug area, see below |
 | `SITE REC START\|STOP\|DUMP [from]` | Record input, see below |
 | `SITE VERSION` | `MacDbgAgent <version> build <id> PPC OpenTransport` (`id` = hash of the agent sources) |
+| `SITE ACCESS` | (from 0.4.0) who uses the Mac: `id=` (these agent settings), `user=` 0/1 (the tick), `rev=` (the list shown), `cancelled=` for each claim cancelled at the Mac. Works while the tick is set; not in the log |
+| `SITE ACCESS USER` | this connection is the user's: the tick does not concern it |
+| `SITE ACCESS TICK old new` | set the tick, only if it still is `old` (else 550) |
+| `SITE ACCESS LIST rev n` | a new list of n claims (0 = none) follows |
+| `SITE ACCESS CLAIM last⇥id⇥left⇥since⇥who⇥note` | one claim, 6 at most; `left`/`since` in seconds, `left=0` = until the job ends; `last=1` shows the list. Everything else gets `450 MACDBG-IN-USE …` while the tick is set, and `450 MACDBG-CANCELLED …` on open connections after "Cancel" |
 | `SITE LOG [OLD]` | the log since the start; `OLD` (from 0.3.9): what the agent wrote to disk before it was last started (`MacDbgAgent Log.old` in Preferences: launches and exits, crashes, network changes, `still running, no connection for N min`), survives a crash |
 | `SITE BEEP` / `EXIT` / `HELP` | |
 

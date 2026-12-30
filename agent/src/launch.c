@@ -272,11 +272,11 @@ void LaunchIdle(void)
     int waits = NetIncoming(gListen);
     if (waits < 0) { NetCloseEp(&gListen); return; } /* opened again next time */
     if (waits) {
-        if (gConn != kOTInvalidEndpointRef || gState == L_RUN) {
+        if (gConn != kOTInvalidEndpointRef || gState == L_RUN || AccessUserHas()) {
             TCall call;
             memset(&call, 0, sizeof call);
             if (OTListen(gListen, &call) == noErr) OTSndDisconnect(gListen, &call);
-            LogLine("LaunchAPPL: busy, refused a connection");
+            LogLine("LaunchAPPL: %s, refused a connection", AccessUserHas() ? "in use by the user" : "busy");
         } else {
             gConn = NetAcceptOn(gListen, NULL, NULL);
             if (gConn != kOTInvalidEndpointRef) {
@@ -301,6 +301,12 @@ void LaunchIdle(void)
         return;
     }
     if (gConn == kOTInvalidEndpointRef) return;
+    if (AccessUserHas() && (gState == L_HEADER || gState == L_DATA || gState == L_RSRC)) {
+        LogLine("LaunchAPPL: in use by the user, upload dropped");
+        gState = L_IDLE;
+        CloseConn();
+        return;
+    }
     if (gState == L_HEADER || gState == L_DATA || gState == L_RSRC) {
         static unsigned char buf[16384];
         for (int rounds = 0; rounds < 8 && (gState == L_HEADER || gState == L_DATA || gState == L_RSRC); rounds++) {

@@ -890,6 +890,7 @@ static const char *kHelp[] = {
     "BOOTDEV [SET device]     read/set the Open Firmware boot-device (startup disk, e.g. hd:9,\\\\:tbxi)",
     "BLESS [/Vol/Folder]      show/set the blessed System Folder of a volume (several systems on one volume)",
     "SLEEP YES                put the Mac to sleep (Wake-on-LAN tests)",
+    "ACCESS                   who uses this Mac: the user's tick, reservations (docs/PROTOCOL.md)",
     "LOG [OLD] / VERSION / BEEP / EXIT",
     NULL};
 

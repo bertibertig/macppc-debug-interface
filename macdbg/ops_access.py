@@ -1,5 +1,5 @@
 """Ops around who uses a Mac (access.py). The user's own tick has none: it is
-set in the TUI or with `macdbg in_use`."""
+set at the Mac, in the TUI or with `macdbg in_use`."""
 
 from __future__ import annotations
 
@@ -27,10 +27,13 @@ def op_mac_claim(target=None, minutes=60.0, note="", scope="session", wait=0.0):
     if scope == "project" and not access.caller()["project"]:
         raise OpError("no project belongs to this folder: scope=session")
     access.claim(t, minutes, note, scope, wait)
+    access.publish(t)
     return access.view(t)
 
 
 @op("access", "Give back this session's reservation of a Mac.", target=TARGET)
 def op_mac_release(target=None):
     t = config.target(target)
-    return {"released": access.release(t), **access.view(t)}
+    released = access.release(t)
+    access.publish(t)
+    return {"released": released, **access.view(t)}

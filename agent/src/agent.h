@@ -8,8 +8,9 @@
 #include <OpenTransport.h>
 #include <OpenTransportProviders.h>
 #include <Processes.h>
+#include <Windows.h>
 
-#define AGENT_VERSION "0.3.9"
+#define AGENT_VERSION "0.4.0"
 #ifndef AGENT_BUILD
 #define AGENT_BUILD "dev"
 #endif
@@ -37,6 +38,8 @@ typedef struct {
     long autostartDelay;            /* seconds after the agent started */
     char autostartPath[PATH_MAX_LEN]; /* "" = project_dir/project_app */
     int keepAwake;                  /* 1 = keep the Mac out of system sleep (display may sleep) */
+    int inUse;                      /* the user's tick: no session gets on (access.c; not a SITE PREF) */
+    char accessId[12];              /* names this copy of the prefs to the host */
 } Prefs;
 int SetPref(const char *key, const char *value); /* main.c: 0 = unknown key */
 extern Prefs gPrefs;
@@ -74,6 +77,7 @@ void NetIdle(void);
 void NetShutdown(void);
 int NetSessionCount(void);
 unsigned long NetLocalIP(void);
+void NetStopSessions(const char *why); /* all but the user's: running transfers end, later commands get `why` */
 
 EndpointRef NetOpenTCP(OSStatus *err);
 EndpointRef NetOpenListener(OSStatus *err);
@@ -100,6 +104,18 @@ void DbgWatch(const ProcessSerialNumber *psn, const char *name); /* app launched
 int DbgBusy(void);
 void DbgCommand(const char *verb, const char *args, ReplyFn reply, void *ctx);
 const char *DbgStatus(void);
+
+/* ---- access.c: who uses this Mac ---- */
+int AccessUserHas(void);
+void AccessToggle(void);
+void AccessCancel(void);            /* asks first: only the second call within 5 s cancels */
+int AccessPanelHeight(void);
+void AccessPanelInit(WindowPtr w);
+void AccessPanelDraw(void);
+void AccessClick(Point local);
+void AccessIdle(void);
+void AccessCommand(char *rest, ReplyFn reply, void *ctx);
+void AccessMenu(int ticked, int claims); /* main.c: the same in the File menu */
 
 /* ---- fs.c ---- */
 enum { FORK_DATA = 0, FORK_RSRC = 1, FORK_MACB = 2 };

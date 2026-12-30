@@ -31,7 +31,7 @@ auch für native OS-X-Programme gehen.
 |---|---|
 | `macdbg/` | Host-Werkzeug (Python ≥ 3.10, keine Abhängigkeiten): CLI, MCP-Server, TUI, natives Retro68-LaunchAPPL-Protokoll, FTP-Client, eigener Host-FTP-Server, ssh für OS X, Run-Records + Commits |
 | `agent/` | **MacDbgAgent** (C, Retro68, PowerPC, Open Transport): eigener FTP-Server für Classic Mac OS mit `SITE`-Erweiterungen für Prozesse, Screenshots, Maus/Tastatur, Systeminfo, Selbst-Update, plus LaunchAPPL-kompatibler Listener (Port 1984), der Apps in den Ordner des gewählten Projekts legt |
-| `dist/MacDbgAgent-0.3.8.bin` | Das Paket für den Mac (MacBinary II) |
+| `dist/MacDbgAgent-0.4.0.bin` | Das Paket für den Mac (MacBinary II) |
 | `tools/macdbg-setup` | Host-Setup: prüft Voraussetzungen, baut den Agent, öffnet die TUI |
 | `docs/CONCEPT.md` | Konzept, Architektur, Fahrplan ([English](docs/CONCEPT.en.md)) |
 | `docs/PROTOCOL.md` | Agent-Protokoll (FTP + SITE), LaunchAPPL-Protokoll, Bildformat ([English](docs/PROTOCOL.en.md)) |
@@ -72,7 +72,7 @@ selbst der FTP-Server (Port 2121) und ersetzt mit seinem LaunchAPPL-Listener
 (Port 1984) auch LaunchAPPLServer. RumpusFTP/LaunchAPPLServer werden nur
 noch für den allerersten Transport gebraucht (oder gar nicht, per Diskette/CD).
 
-1. `dist/MacDbgAgent-0.3.8.bin` auf den Mac bringen — eine der Varianten:
+1. `dist/MacDbgAgent-0.4.0.bin` auf den Mac bringen — eine der Varianten:
    - per laufendem LaunchAPPLServer: `macdbg agent_deploy --method launchappl`
      (startet den Agent direkt; LaunchAPPL bleibt belegt, solange er läuft),
    - per RumpusFTP/anderem FTP: `macdbg agent_deploy --method ftp`, dann auf
@@ -248,8 +248,28 @@ Claude-Session, kein Skript und kein Job auf den Mac; was gerade läuft,
 bricht beim nächsten Befehl ab (ein schon gestartetes Programm läuft auf dem
 Mac weiter). Es hat Vorrang vor allem anderen, gilt für alle Ziele desselben
 Macs (gleiches `machine` oder gleiche Adresse) und bleibt, bis du es
-wegnimmst. Nur du kannst es ändern: in der TUI oder in einem Terminal, nicht
-über MCP. Du selbst kommst weiterhin auf den Mac.
+wegnimmst. Nur du kannst es ändern: am Mac selbst, in der TUI oder in einem
+Terminal, nicht über MCP. Du selbst kommst weiterhin auf den Mac.
+
+**Am Mac (Agent ab 0.4.0).** Unter dem Protokoll im Agent-Fenster:
+
+![Agent-Fenster mit Häkchen und Reservierungen](docs/screenshots/agent-in-use.png)
+
+- „I am using this Mac“ ist dasselbe Häkchen wie in der TUI (auch im Menü
+  „File“, Befehl-U). Der Agent setzt es selbst durch: Übertragungen brechen
+  sofort ab, LaunchAPPL wird abgewiesen. Es übersteht Neustart und Update.
+- Darunter steht, welcher Port und welche Session den Mac reserviert hat, wie
+  lange noch (bei Jobs: wie lange schon) und wofür.
+- „Cancel“ nimmt die Reservierungen weg (zweiter Klick auf „Really?“ innerhalb
+  von 5 s). Die betroffene Session wird gestoppt und kommt erst nach einem
+  neuen `mac_claim` wieder auf den Mac; sie wird angewiesen, dich vorher zu
+  fragen. Andere Sessions dürfen sofort. TUI `y` tut dasselbe.
+
+Beide Seiten gleichen sich bei jeder Verbindung ab, die offene TUI alle 5 s
+(bei einem reservierten Mac alle 15 s, damit Messungen wenig gestört werden).
+Was du in der TUI änderst, steht sofort am Mac, wenn er erreichbar ist, sonst
+beim nächsten Kontakt. Das Häkchen am Mac hält auch andere FTP-Programme ab.
+Der Agent zeigt nur die Reservierungen eines Linux-Rechners.
 
 ```bash
 macdbg in_use on --target powermacG4 --note "teste selbst"
@@ -521,6 +541,7 @@ er mit dem alten Code weiter. Lange Läufe
 tools/build-agent.sh      # agent/build/MacDbgAgent.bin
 tools/package.sh          # dist/MacDbgAgent-<version>.bin
 tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU mit Agent (Ports 12121, 2122-2129, 11984); stop / cycle
+# zweiter Emulator daneben: EMU_ADDR=127.0.0.2 EMU_WORK_DIR=<eigener Ordner>
 ```
 
 ## Tests
@@ -529,7 +550,14 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU mit Agent (Ports 12121, 2122-21
 python3 -m unittest discover tests
 ```
 
-Stand 0.3.9 (2026-12-29, noch kein Release): 63 Host-Unit-Tests grün.
+Stand 0.4.0 (2026-12-30): 88 Host-Unit-Tests grün.
+**Neu: Häkchen und Reservierungen im Agent-Fenster**, abgeglichen mit der TUI.
+In QEMU (Mac OS 9.2.2) geprüft: Häkchen am Mac und in der TUI in beide
+Richtungen, Abbrechen während eines Uploads, LaunchAPPL abgewiesen, Häkchen
+nach Stromausfall und Agent-Update noch gesetzt. Auf echter Hardware noch
+nicht geprüft.
+
+Stand 0.3.9 (2026-12-29, nicht einzeln veröffentlicht): 63 Host-Unit-Tests grün.
 **Behoben: Der Mac antwortet auf Ping, der Agent aber nicht mehr.** Kam eine
 zweite Verbindung an, während der Agent eine erste annahm, blieb die erste
 für immer in der Warteschlange; nach vier solchen Fällen kam niemand mehr

@@ -143,6 +143,7 @@ def main(argv=None) -> int:
                 access.release(t, everyone=True)
             else:
                 access.set_user(t, args.state == "on", args.note)
+            access.publish(t)
             show({t["id"]: access.view(t)}, args.json)
             return 0
         except (access.MacInUse, config.ConfigError) as error:

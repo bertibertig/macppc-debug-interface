@@ -18,7 +18,7 @@ ACTIONS = [
     ("p", "Ping / status", "status"),
     ("w", "Watch all targets", "watch"),
     ("h", "I use this Mac", "in_use"),
-    ("y", "Free claims", "free"),
+    ("y", "Cancel claims", "free"),
     ("t", "Run self-test", "selftest"),
     ("i", "System info", "sysinfo"),
     ("o", "Processes", "ps"),
@@ -49,6 +49,7 @@ class TUI:
         self.state: dict[str, dict] = {}
         self.access: dict[str, dict] = {}  # access.view per target, read for every picture
         self.selected = 0
+        self.closing = False
         self.busy = ""
         self.job = None  # background job whose progress the footer shows
         self.watch = False
@@ -345,6 +346,30 @@ class TUI:
                     return
                 time.sleep(0.5)
 
+    def access_loop(self):
+        """Keeps tick and claims in step with the Macs: changes made at a Mac
+        show up here. A reserved Mac is asked rarely (it may be measuring), one
+        that is off or has an old agent more rarely still."""
+        due: dict[str, float] = {}
+        while not self.closing:
+            for key, t in {access.mac_key(t): t for t in list(self.targets.values())}.items():
+                if self.closing:
+                    return
+                if time.time() < due.get(key, 0):
+                    continue
+                try:
+                    result = access.exchange(key, timeout=2.0)
+                    view = access.view(t)
+                    wait = {"away": 30, "old": 300}.get(result, 15 if view["claims"] and not view["user"] else 5)
+                except Exception as error:
+                    self.say(f"{key}: {error}", 2)
+                    wait = 60
+                due[key] = time.time() + wait
+            time.sleep(0.5)
+
+    def publish(self, t):
+        threading.Thread(target=access.publish, args=(t,), daemon=True).start()
+
     def do_in_use(self):
         """The user's tick on this Mac (all targets on the same Mac show it)."""
         name = self.need_target()
@@ -353,6 +378,7 @@ class TUI:
         t = self.targets[name]
         on = not access.user_has(t)
         access.set_user(t, on)
+        self.publish(t)
         self.say(f"{name}: in use by you - sessions, scripts and jobs are kept off, running ones stop"
                  if on else f"{name}: free for sessions again", 3 if on else 1)
 
@@ -360,7 +386,8 @@ class TUI:
         name = self.need_target()
         if name:
             count = access.release(self.targets[name], everyone=True)
-            self.say(f"{name}: {count} claim(s) taken away", 3)
+            self.publish(self.targets[name])
+            self.say(f"{name}: {count} claim(s) taken away, their sessions stop", 3)
 
     def do_selftest(self):
         name = self.need_target()
@@ -804,6 +831,7 @@ class TUI:
         return True
 
     def loop(self):
+        threading.Thread(target=self.access_loop, daemon=True).start()
         while True:
             self.draw()
             try:
@@ -814,6 +842,7 @@ class TUI:
                 continue
             if not self.handle(key):
                 self.watch = False
+                self.closing = True
                 return
 
 

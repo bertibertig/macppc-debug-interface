@@ -11,6 +11,8 @@
 #
 # EMU_PCAP=file writes all network packets of the guest there (tcpdump -r).
 #
+# EMU_ADDR=127.0.0.2 (with its own EMU_WORK_DIR) runs a second one beside another.
+#
 # Agent: 127.0.0.1:12121, passive ports 2122-2129 (same numbers on the host,
 # because PASV announces them), LaunchAPPLServer: 127.0.0.1:11984.
 # Target entry: {"host": "127.0.0.1", "agent": {"port": 12121}, "launchappl": {"port": 11984}}
@@ -21,7 +23,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BASE=${EMU_BASE_IMAGE:-$HOME/VMs/ja2-emu/base/macos922.img}
 WORK_DIR=${EMU_WORK_DIR:-$HOME/.cache/macdbg-emu}
 WORK=$WORK_DIR/os9-work.img
-MON=/tmp/macdbg-qemu-$USER.sock    # unix socket paths must stay < 108 bytes
+ADDR=${EMU_ADDR:-127.0.0.1}
+MON=/tmp/macdbg-qemu-$USER${EMU_ADDR:+-$EMU_ADDR}.sock    # unix socket paths must stay < 108 bytes
 HFS=${RETRO68_TOOLCHAIN:-$HOME/Retro68-build/toolchain}/bin
 AGENT=${AGENT_BIN:-$ROOT/agent/build/MacDbgAgent.bin}
 export HOME_HFS=$WORK_DIR/.hfs
@@ -47,8 +50,8 @@ prepare() {
 
 run() {
     [[ -f "$WORK" ]] || prepare
-    local fwd="hostfwd=tcp:127.0.0.1:12121-:2121,hostfwd=tcp:127.0.0.1:11984-:1984"
-    for port in 2122 2123 2124 2125 2126 2127 2128 2129; do fwd="$fwd,hostfwd=tcp:127.0.0.1:$port-:$port"; done
+    local fwd="hostfwd=tcp:$ADDR:12121-:2121,hostfwd=tcp:$ADDR:11984-:1984"
+    for port in 2122 2123 2124 2125 2126 2127 2128 2129; do fwd="$fwd,hostfwd=tcp:$ADDR:$port-:$port"; done
     rm -f "$MON"
     exec qemu-system-ppc -M mac99,via=pmu -cpu 750 -m 384 -g 1024x768x16 \
         -device usb-kbd -device usb-mouse -boot c \

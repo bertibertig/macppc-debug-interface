@@ -34,6 +34,7 @@ static int gDirty = 1;
 static unsigned long gLastDraw;
 
 enum { kAppleMenu = 128, kFileMenu = 129 };
+enum { kItemUse = 1, kItemCancel = 2, kItemQuit = 4 }; /* File menu */
 
 void UIInvalidate(void) { gDirty = 1; }
 
@@ -57,6 +58,8 @@ static void ParsePrefs(char *text)
             else if (!strcmp(line, "autostart")) gPrefs.autostart = atoi(v);
             else if (!strcmp(line, "autostart_delay")) gPrefs.autostartDelay = atol(v);
             else if (!strcmp(line, "keep_awake")) gPrefs.keepAwake = atoi(v);
+            else if (!strcmp(line, "in_use")) gPrefs.inUse = atoi(v) != 0;
+            else if (!strcmp(line, "access_id")) snprintf(gPrefs.accessId, sizeof gPrefs.accessId, "%s", v);
             else if (!strcmp(line, "autostart_path")) snprintf(gPrefs.autostartPath, sizeof gPrefs.autostartPath, "%s", v);
             else if (!strcmp(line, "project_dir")) snprintf(gPrefs.projectDir, sizeof gPrefs.projectDir, "%s", v);
             else if (!strcmp(line, "project_app")) snprintf(gPrefs.projectApp, sizeof gPrefs.projectApp, "%s", v);
@@ -87,7 +90,7 @@ void SavePrefs(void)
 {
     FSSpec spec;
     short ref;
-    char text[1600];
+    char text[2400];
     snprintf(text, sizeof text,
              "# MacDbgAgent Prefs - one key=value per line\r"
              "port=%u\r"
@@ -109,10 +112,14 @@ void SavePrefs(void)
              "# selected project (set by macdbg project_select / SITE PROJECT)\r"
              "project_name=%s\r"
              "project_dir=%s\r"
-             "project_app=%s\r",
+             "project_app=%s\r"
+             "# 1 = the user's tick in the window: no session gets on this Mac\r"
+             "in_use=%d\r"
+             "access_id=%s\r",
              gPrefs.port, gPrefs.pasvLow, gPrefs.pasvHigh, gPrefs.password, gPrefs.idleSleep, gPrefs.keepAwake,
              gPrefs.launchapplPort, gPrefs.launchapplTakeover, gPrefs.autostart, gPrefs.autostartDelay,
-             gPrefs.autostartPath, gPrefs.projectName, gPrefs.projectDir, gPrefs.projectApp);
+             gPrefs.autostartPath, gPrefs.projectName, gPrefs.projectDir, gPrefs.projectApp,
+             gPrefs.inUse, gPrefs.accessId);
     OSErr err = FSMakeFSSpec(gDataVRef, gDataDirID, "\pMacDbgAgent Prefs", &spec);
     if (err == fnfErr) err = FSpCreate(&spec, 'ttxt', 'TEXT', smSystemScript);
     if (err && err != fnfErr) return;
@@ -140,6 +147,13 @@ int SetPref(const char *key, const char *value)
     return 0;
 }
 
+static void NewAccessId(void)
+{
+    unsigned long secs;
+    GetDateTime(&secs);
+    snprintf(gPrefs.accessId, sizeof gPrefs.accessId, "%08lx", secs ^ (TickCount() << 12));
+}
+
 static void LoadPrefs(void)
 {
     FSSpec spec;
@@ -152,12 +166,13 @@ static void LoadPrefs(void)
         moved = 1;
     }
     if (err == fnfErr) {
+        NewAccessId();
         SavePrefs();
         LogLine("wrote default prefs");
         return;
     }
     if (err || FSpOpenDF(&spec, fsRdPerm, &ref)) return;
-    char text[2048];
+    char text[3000];
     long count = sizeof text - 1;
     FSRead(ref, &count, text);
     FSClose(ref);
@@ -165,6 +180,7 @@ static void LoadPrefs(void)
     int complete = strstr(text, "autostart_path=") != NULL;
     ParsePrefs(text);
     /* prefs from 0.1 lack the new keys: write them so they can be edited */
+    if (!gPrefs.accessId[0]) { NewAccessId(); complete = 0; }
     if (!complete || moved) SavePrefs();
     if (moved) LogLine("prefs moved to the Preferences folder");
 }
@@ -196,7 +212,7 @@ static void Draw(void)
     CToP(line, p);
     MoveTo(6, 27);
     DrawString(p);
-    int rows = (gWindow->portRect.bottom - 37) / 11;
+    int rows = (gWindow->portRect.bottom - AccessPanelHeight() - 37) / 11;
     int first = LogCount() - rows;
     if (first < 0) first = 0;
     for (int i = first, y = 43; i < LogCount(); i++, y += 11) {
@@ -204,9 +220,18 @@ static void Draw(void)
         MoveTo(6, y);
         DrawString(p);
     }
+    AccessPanelDraw();
     SetPort(old);
     gDirty = 0;
     gLastDraw = TickCount();
+}
+
+void AccessMenu(int ticked, int claims)
+{
+    MenuHandle file = GetMenuHandle(kFileMenu);
+    CheckItem(file, kItemUse, ticked != 0);
+    if (claims) EnableItem(file, kItemCancel);
+    else DisableItem(file, kItemCancel);
 }
 
 static void SetupMenus(void)
@@ -216,7 +241,7 @@ static void SetupMenus(void)
     AppendResMenu(apple, 'DRVR');
     InsertMenu(apple, 0);
     MenuHandle file = NewMenu(kFileMenu, "\pFile");
-    AppendMenu(file, "\pQuit/Q");
+    AppendMenu(file, "\pI Am Using This Mac/U;Cancel Reservation;(-;Quit/Q");
     InsertMenu(file, 0);
     DrawMenuBar();
 }
@@ -233,8 +258,10 @@ static void DoMenu(long choice)
             GetMenuItemText(GetMenuHandle(kAppleMenu), item, name);
             OpenDeskAcc(name);
         }
-    } else if (menu == kFileMenu && item == 1) {
-        gQuit = 1;
+    } else if (menu == kFileMenu) {
+        if (item == kItemUse) AccessToggle();
+        else if (item == kItemCancel) AccessCancel();
+        else if (item == kItemQuit) gQuit = 1;
     }
     HiliteMenu(0);
 }
@@ -260,7 +287,18 @@ static void HandleEvent(EventRecord *ev)
             DragWindow(w, ev->where, &bounds);
             break;
         }
-        case inContent: if (w != FrontWindow()) SelectWindow(w); break;
+        case inContent:
+            if (w != FrontWindow()) SelectWindow(w);
+            else if (w == gWindow) {
+                GrafPtr old;
+                Point where = ev->where;
+                GetPort(&old);
+                SetPort(w);
+                GlobalToLocal(&where);
+                AccessClick(where);
+                SetPort(old);
+            }
+            break;
         }
         break;
     case keyDown:
@@ -468,12 +506,14 @@ int main(void)
 
     SetupMenus();
     Rect r;
-    SetRect(&r, 40, 60, 520, 300);
+    SetRect(&r, 40, 60, 560, 350);
     gWindow = NewCWindow(NULL, &r, "\pMacDbgAgent", true, noGrowDocProc, (WindowPtr)-1, false, 0);
 
     LoadPrefs();
+    AccessPanelInit(gWindow);
     LogFileStart();
     LogKeep("MacDbgAgent %s starting", AGENT_VERSION);
+    if (AccessUserHas()) LogLine("in use by the user: sessions are kept off");
     unsigned long autostartAt = 0, cleanupAt = TickCount() + 10 * 60;
     if (DbgInit() && gPrefs.autostart) { /* boot, not an agent restart/update */
         autostartAt = TickCount() + (unsigned long)gPrefs.autostartDelay * 60;
@@ -488,6 +528,7 @@ int main(void)
         LaunchIdle();
         SiteIdle();
         DbgIdle();
+        AccessIdle();
         KeepAwakeIdle();
         if (cleanupAt && TickCount() >= cleanupAt) {
             cleanupAt = 0;
