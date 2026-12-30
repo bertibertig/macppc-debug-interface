@@ -543,11 +543,12 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU with the agent (ports 12121, 21
 python3 -m unittest discover tests
 ```
 
-Status 0.4.0 (2026-12-30): 88 host unit tests pass.
+Status 0.4.0 (2026-12-30): 89 host unit tests pass.
 **New: tick and claims in the agent's window**, in step with the TUI. Checked
 in QEMU (Mac OS 9.2.2): tick at the Mac and in the TUI both ways, cancelling
 during an upload, LaunchAPPL refused, tick still set after a power cut and an
-agent update. Not checked on real hardware yet.
+agent update. Power Mac G4: update 0.3.9 → 0.4.0,
+reservation shown; not clicked there.
 
 Status 0.3.9 (2026-12-29, not released separately): 63 host unit tests pass.
 **Fixed: the Mac answers ping, but the agent no longer answers.** When a

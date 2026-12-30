@@ -221,6 +221,14 @@ class SyncTest(unittest.TestCase):
         self.ps()
         self.assertEqual(self.agent.user, 0)
 
+    def test_waiting_for_a_mac_hardly_disturbs_it(self):
+        self.claim("a")
+        before = self.agent.count
+        for _ in range(5):
+            with self.session("b"), self.assertRaises(access.MacInUse):
+                ops.OPS["ps"].func(target="mac")
+        self.assertEqual(self.agent.count, before + 1)
+
     def test_mac_away(self):
         self.agent.shutdown()
         self.agent.server_close()

@@ -40,7 +40,7 @@ ACT_AS_USER = False  # the TUI: what is done there, the user does
 _LOOPBACK = ("127.0.0.1", "localhost", "::1")
 _BACKENDS = ("agent", "ftp", "ssh", "vnc", "launchappl")
 _counter = itertools.count(1)
-_asked: dict[str, float] = {}  # when a refusal last made us ask the Mac
+_asked: dict[str, float] = {}  # until when a refusal does not make us ask the Mac again
 BARRED_FOR = 24 * 3600
 AGENT_SINCE = (0, 4, 0)
 SHOWN = 6  # claims the agent has room for
@@ -335,10 +335,11 @@ def exchange(key: str, timeout: float = 3.0) -> str:
 
 def _ask_mac(key: str):
     """Before a refusal: the user may have cleared it at the Mac."""
-    if time.time() - _asked.get(key, 0) < 5:
+    if time.time() < _asked.get(key, 0):
         return
-    _asked[key] = time.time()
-    exchange(key)
+    _asked[key] = time.time() + 15
+    # not often: whoever has it may be measuring, and an old agent has nothing to tell
+    _asked[key] = time.time() + {"old": 300, "away": 30}.get(exchange(key), 15)
 
 
 def publish(t: dict):

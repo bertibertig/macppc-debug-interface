@@ -550,12 +550,12 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU mit Agent (Ports 12121, 2122-21
 python3 -m unittest discover tests
 ```
 
-Stand 0.4.0 (2026-12-30): 88 Host-Unit-Tests grün.
+Stand 0.4.0 (2026-12-30): 89 Host-Unit-Tests grün.
 **Neu: Häkchen und Reservierungen im Agent-Fenster**, abgeglichen mit der TUI.
 In QEMU (Mac OS 9.2.2) geprüft: Häkchen am Mac und in der TUI in beide
 Richtungen, Abbrechen während eines Uploads, LaunchAPPL abgewiesen, Häkchen
-nach Stromausfall und Agent-Update noch gesetzt. Auf echter Hardware noch
-nicht geprüft.
+nach Stromausfall und Agent-Update noch gesetzt. Power Mac G4: Update
+0.3.9 → 0.4.0, Reservierung angezeigt; dort nicht geklickt.
 
 Stand 0.3.9 (2026-12-29, nicht einzeln veröffentlicht): 63 Host-Unit-Tests grün.
 **Behoben: Der Mac antwortet auf Ping, der Agent aber nicht mehr.** Kam eine
