@@ -126,7 +126,7 @@ program can use it directly) and extends it through `SITE` commands:
 | Picture | `SITE SHOT [path]` — framebuffer of the main monitor (1–32 bpp + CLUT) as a raw file, the host makes the PNG |
 | Input | `SITE MOUSE x y`, `SITE CLICK x y [ticks]`, `SITE KEY code [char] [mods]`, `SITE KEYDOWN/KEYUP code`, `SITE TYPE text` |
 | System | `SITE INFO` (OS version, machine, CPU, clock speed, RAM, OT version, screen, volumes, free space), `SITE FLUSH`, `SITE RESTART YES`, `SITE SHUTDOWN YES`, `SITE BEEP` |
-| Agent | `SITE QUIET seconds` (wake up less often during measurements), `SITE LOG`, `SITE VERSION`, `SITE EXIT` |
+| Agent | `SITE QUIET seconds` (wake up less often during measurements), `SITE INDEXING [STOP\|OFF\|ON]` (Sherlock's indexing, off while the agent runs), `SITE LOG`, `SITE VERSION`, `SITE EXIT` |
 
 Design decisions:
 

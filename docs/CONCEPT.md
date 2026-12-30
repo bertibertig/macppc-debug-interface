@@ -117,7 +117,7 @@ kann ihn direkt benutzen) und erweitert es über `SITE`-Befehle:
 | Bild | `SITE SHOT [pfad]` — Framebuffer des Hauptmonitors (1–32 bpp + CLUT) als Rohdatei, Host macht PNG |
 | Eingabe | `SITE MOUSE x y`, `SITE CLICK x y [ticks]`, `SITE KEY code [char] [mods]`, `SITE KEYDOWN/KEYUP code`, `SITE TYPE text` |
 | System | `SITE INFO` (OS-Version, Maschine, CPU, Takt, RAM, OT-Version, Bildschirm, Volumes, freier Speicher), `SITE FLUSH`, `SITE RESTART YES`, `SITE SHUTDOWN YES`, `SITE BEEP` |
-| Agent | `SITE QUIET sekunden` (seltener aufwachen während Messungen), `SITE LOG`, `SITE VERSION`, `SITE EXIT` |
+| Agent | `SITE QUIET sekunden` (seltener aufwachen während Messungen), `SITE INDEXING [STOP\|OFF\|ON]` (Sherlock-Indizierung, aus solange der Agent läuft), `SITE LOG`, `SITE VERSION`, `SITE EXIT` |
 
 Designentscheidungen:
 

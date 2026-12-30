@@ -16,6 +16,7 @@ add_application(MacDbgAgent
     src/launch.c
     src/dbg.c
     src/access.c
+    src/indexing.c
     MacDbgAgent.r
 )
 set(AGENT_BUILD "dev" CACHE STRING "build id (tools/build-agent.sh: hash of the agent sources)")

@@ -466,6 +466,12 @@ static void PostKey(EventKind kind, short code, unsigned char ch, short mods)
     if (PPostEvent(kind, ((unsigned long)code << 8) | ch, &qel) == noErr && qel) qel->evtQModifiers = mods;
 }
 
+void AgentKey(short code, unsigned char ch)
+{
+    PostKey(keyDown, code, ch, 0);
+    PostKey(keyUp, code, ch, 0);
+}
+
 static void SetKeyMapBit(short code, int down)
 {
     unsigned char *km = (unsigned char *)0x174; /* KeyMap */
@@ -498,7 +504,7 @@ void SiteIdle(void)
     if (gPendingAction && now >= gPendingTick) {
         int action = gPendingAction;
         gPendingAction = 0;
-        if (action == 3) { gQuit = 1; return; }
+        if (action == 3) { gQuit = gQuitAlone = 1; return; }
         if (action == 5) {
             /* What Special > Sleep does: ask the Finder ('fndr'/'slep', the
                AppleScript "tell application \"Finder\" to sleep"). Calling
@@ -528,7 +534,7 @@ void SiteIdle(void)
             lp.launchControlFlags = launchContinue | launchNoFileFlags;
             lp.launchAppSpec = &gUpdateSpec;
             LaunchApplication(&lp);
-            gQuit = 1;
+            gQuit = gQuitAlone = 1;
             return;
         }
         for (short index = 1;; index++) { /* flush every volume first */
@@ -878,6 +884,7 @@ static const char *kHelp[] = {
     "INFO                     system information",
     "FLUSH                    flush all volumes",
     "QUIET seconds            wake up rarely (measurements)",
+    "INDEXING [STOP|OFF|ON]   Sherlock's indexing: end it now, keep it off (default), allow it",
     "RESTART YES / SHUTDOWN YES",
     "UPDATE path              replace this agent with the app at path and restart it",
     "PROJECT [dir<TAB>app<TAB>name]  show/select the project folder for LaunchAPPL uploads",
@@ -1155,6 +1162,8 @@ void SiteCommand(const char *args, const char *cwd, ReplyFn reply, void *ctx, in
         gQuietUntil = TickCount() + (unsigned long)(secs > 0 ? secs : 0) * 60;
         snprintf(line, sizeof line, "200 quiet for %ld s", secs);
         reply(ctx, line);
+    } else if (!strcmp(verb, "INDEXING")) {
+        IndexingCommand(rest, reply, ctx);
     } else if (!strcmp(verb, "RESTART") || !strcmp(verb, "SHUTDOWN")) {
         if (strcmp(rest, "YES")) { reply(ctx, "501 add YES to confirm"); return; }
         gPendingAction = !strcmp(verb, "RESTART") ? 1 : 2;
@@ -1205,7 +1214,7 @@ void SiteCommand(const char *args, const char *cwd, ReplyFn reply, void *ctx, in
         char key[32] = "", *value = strchr(rest, ' ');
         snprintf(key, sizeof key, "%.*s", value ? (int)(value - rest) : (int)strlen(rest), rest);
         if (!value || !SetPref(key, value + 1)) {
-            reply(ctx, "501 PREF pasv_low|pasv_high|password|idle_sleep|launchappl_port|launchappl_takeover|autostart|autostart_delay|autostart_path|keep_awake value");
+            reply(ctx, "501 PREF pasv_low|pasv_high|password|idle_sleep|launchappl_port|launchappl_takeover|autostart|autostart_delay|autostart_path|keep_awake|stop_indexing value");
         } else {
             snprintf(line, sizeof line, "200 %s set (port changes need a restart)", key);
             reply(ctx, line);

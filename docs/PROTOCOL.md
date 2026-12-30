@@ -50,11 +50,12 @@ ABOR STAT HELP SITE`. Kein aktiver Modus (`PORT` → 502).
 | `SITE INFO` | `system= machine= cpu= clock_mhz= ram_mb= opentransport= screen= volume=…` |
 | `SITE FLUSH` | alle Volumes flushen |
 | `SITE QUIET s` | Agent wacht `s` Sekunden lang nur alle 2 s auf |
+| `SITE INDEXING [STOP\|OFF\|ON]` | (ab 0.4.1) `indexing=off\|on scheduler=running\|stopped\|none indexer=running\|stopping\|none` — Sherlock-Indizierung. `OFF` (Standard, Einstellung `stop_indexing 1`): Zeitplaner (`fbcb`) und Indizierung (`fbca`) werden beendet, solange der Agent läuft; `ON`: erlaubt, der Zeitplaner startet wieder; `STOP`: eine laufende jetzt abbrechen (versucht es bis zu 3 min), unabhängig von Einstellung und Häkchen. Antwortet sofort, das Beenden folgt |
 | `SITE RESTART YES` / `SHUTDOWN YES` | flusht Volumes, dann Neustart/Ausschalten |
 | `SITE UPDATE pfad` | ersetzt den Agent durch die App unter `pfad` und startet sie (alte Kopie: `MacDbgAgent.old`) |
 | `SITE PROJECT` | aktuelles Projekt: `name= dir= app= launchappl_port=… <status>` |
 | `SITE PROJECT dir<TAB>app<TAB>name` | Projekt wählen (in `MacDbgAgent Prefs` gespeichert); `dir` = Agent-Pfad, `-` = Agent-Ordner |
-| `SITE PREF key wert` | eine Einstellung ändern und speichern: `pasv_low pasv_high password idle_sleep launchappl_port launchappl_takeover autostart autostart_delay autostart_path keep_awake` (`keep_awake 1`, Standard: Mac bleibt wach, solange der Agent läuft; der Bildschirm darf schlafen) |
+| `SITE PREF key wert` | eine Einstellung ändern und speichern: `pasv_low pasv_high password idle_sleep launchappl_port launchappl_takeover autostart autostart_delay autostart_path keep_awake stop_indexing` (`keep_awake 1`, Standard: Mac bleibt wach, solange der Agent läuft; der Bildschirm darf schlafen) |
 | `SITE AUTOSTART [ON [pfad]\|OFF\|NOW]` | `autostart=on\|off delay=s path=…` — App beim Hochfahren starten (Standard: Projekt-App), `NOW` startet sie sofort |
 | `SITE BOOTDEV [SET device]` | Open-Firmware-`boot-device` (Startvolume) lesen/setzen, z. B. `mac-io/ata-4@1f000/@0:9,\\:tbxi`; schreibt ins NVRAM (Name Registry, `kRegPropertyValueIsSavedToNVRAM`); in Classic `550` |
 | `SITE BLESS [/Vol/Ordner]` | `/Vol/Ordner dirID=N` — gesegneten Systemordner zeigen (ohne Pfad: den des Startvolumes) oder setzen (Finder-Info 0 und 3 des Volumes; Ordner muss eine Datei `System` vom Typ `zsys` enthalten); für mehrere Systeme auf einem Volume; in Classic `550` |

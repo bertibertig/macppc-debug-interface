@@ -10,7 +10,7 @@
 #include <Processes.h>
 #include <Windows.h>
 
-#define AGENT_VERSION "0.4.0"
+#define AGENT_VERSION "0.4.1"
 #ifndef AGENT_BUILD
 #define AGENT_BUILD "dev"
 #endif
@@ -38,6 +38,7 @@ typedef struct {
     long autostartDelay;            /* seconds after the agent started */
     char autostartPath[PATH_MAX_LEN]; /* "" = project_dir/project_app */
     int keepAwake;                  /* 1 = keep the Mac out of system sleep (display may sleep) */
+    int stopIndexing;               /* 1 = no Sherlock indexing while the agent runs (indexing.c) */
     int inUse;                      /* the user's tick: no session gets on (access.c; not a SITE PREF) */
     char accessId[12];              /* names this copy of the prefs to the host */
 } Prefs;
@@ -47,6 +48,7 @@ void SavePrefs(void);
 
 /* ---- globals ---- */
 extern int gQuit;
+extern int gQuitAlone;   /* only the agent quits, the Mac stays on: indexing may come back */
 extern unsigned long gQuietUntil;
 extern short gAppVRef;  /* agent's own folder */
 extern long gAppDirID;
@@ -117,6 +119,11 @@ void AccessIdle(void);
 void AccessCommand(char *rest, ReplyFn reply, void *ctx);
 void AccessMenu(int ticked, int claims); /* main.c: the same in the File menu */
 
+/* ---- indexing.c: Sherlock's indexing stays off while the agent runs ---- */
+void IndexingIdle(void);
+void IndexingRestore(void);
+void IndexingCommand(const char *arg, ReplyFn reply, void *ctx);
+
 /* ---- fs.c ---- */
 enum { FORK_DATA = 0, FORK_RSRC = 1, FORK_MACB = 2 };
 /* Normalizes `arg` relative to `cwd` into an absolute FTP path. */
@@ -140,6 +147,7 @@ void SiteIdle(void);
 int SiteBusy(void);
 void SiteShutdown(void);
 OSErr AgentQuitProcess(const ProcessSerialNumber *psn); /* Apple Event quit */
+void AgentKey(short code, unsigned char ch);            /* key down and up for the front app */
 /* Replaces the running agent with the app at newSpec and restarts. */
 OSErr AgentStartUpdate(FSSpec newSpec);
 

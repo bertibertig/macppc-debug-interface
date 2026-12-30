@@ -817,6 +817,33 @@ def op_quiet(target=None, seconds=120):
         return a.site(f"QUIET {seconds}")
 
 
+@op("control", "Sherlock's indexing (Find by Content), which takes disk and CPU time for hours. The agent keeps "
+    "it off while it runs (default): it stops the scheduler and a running indexing. action: status; stop = end a "
+    "running one now, also while the setting is on; off = keep it off; on = allow it.", target=TARGET,
+    action=Param(str, "status", "status, stop, off or on", ["status", "stop", "off", "on"]),
+    timeout=Param(float, 120.0, "stop/off: seconds to wait until it has ended"))
+def op_indexing(target=None, action="status", timeout=120.0):
+    def ask(command):
+        try:
+            reply = a.site(command)
+        except ftplib.error_perm as error:
+            raise OpError(f"the agent cannot do that ({error}): agent_update brings 0.4.1 or later") from error
+        return dict(pair.split("=", 1) for pair in reply.split() if "=" in pair)
+
+    with agent(_target(target)) as a:
+        state = ask("INDEXING" if action == "status" else f"INDEXING {action.upper()}")
+        if action in ("stop", "off"):
+            until = time.time() + timeout
+            while time.time() < until and (state.get("indexer") != "none" or
+                                           action == "off" and state.get("scheduler") == "running"):
+                time.sleep(2)
+                state = ask("INDEXING")
+            if state.get("indexer") != "none":
+                state["hint"] = ("not ended yet: the agent waits while a program other than the Finder is in front, "
+                                 "and with action=off also while the user's tick is set")
+    return state
+
+
 def mac_time_arg(when: float | None = None) -> str:
     """Host local time as the argument of SITE TIME SET (the Mac clock keeps local time)."""
     stamp = time.localtime(time.time() if when is None else when)

@@ -50,11 +50,12 @@ ABOR STAT HELP SITE`. No active mode (`PORT` → 502).
 | `SITE INFO` | `system= machine= cpu= clock_mhz= ram_mb= opentransport= screen= volume=…` |
 | `SITE FLUSH` | flush all volumes |
 | `SITE QUIET s` | the agent wakes up only every 2 s for `s` seconds |
+| `SITE INDEXING [STOP\|OFF\|ON]` | (from 0.4.1) `indexing=off\|on scheduler=running\|stopped\|none indexer=running\|stopping\|none` — Sherlock's indexing. `OFF` (default, setting `stop_indexing 1`): scheduler (`fbcb`) and indexing (`fbca`) are quit while the agent runs; `ON`: allowed, the scheduler starts again; `STOP`: end a running one now (tries for up to 3 min), whatever setting and tick say. Answers at once, the quitting follows |
 | `SITE RESTART YES` / `SHUTDOWN YES` | flushes volumes, then restarts/shuts down |
 | `SITE UPDATE path` | replaces the agent with the app at `path` and starts it (old copy: `MacDbgAgent.old`) |
 | `SITE PROJECT` | current project: `name= dir= app= launchappl_port=… <status>` |
 | `SITE PROJECT dir<TAB>app<TAB>name` | Select a project (stored in `MacDbgAgent Prefs`); `dir` = agent path, `-` = agent folder |
-| `SITE PREF key value` | change and save a setting: `pasv_low pasv_high password idle_sleep launchappl_port launchappl_takeover autostart autostart_delay autostart_path keep_awake` (`keep_awake 1`, the default: the Mac stays awake while the agent runs; the display may sleep) |
+| `SITE PREF key value` | change and save a setting: `pasv_low pasv_high password idle_sleep launchappl_port launchappl_takeover autostart autostart_delay autostart_path keep_awake stop_indexing` (`keep_awake 1`, the default: the Mac stays awake while the agent runs; the display may sleep) |
 | `SITE AUTOSTART [ON [path]\|OFF\|NOW]` | `autostart=on\|off delay=s path=…` — start the app at boot (default: project app), `NOW` starts it immediately |
 | `SITE BOOTDEV [SET device]` | read/set the Open Firmware `boot-device` (startup disk), e.g. `mac-io/ata-4@1f000/@0:9,\\:tbxi`; writes to NVRAM (Name Registry, `kRegPropertyValueIsSavedToNVRAM`); `550` in Classic |
 | `SITE BLESS [/Vol/Folder]` | `/Vol/Folder dirID=N` — show the blessed System Folder (without a path: the startup volume's) or set it (Finder info words 0 and 3 of the volume; the folder must hold a `System` file of type `zsys`); for several systems on one volume; `550` in Classic |

@@ -84,6 +84,15 @@ the very first transfer (or not at all, via floppy/CD).
    From 0.3.8 the agent keeps the Mac awake while it runs (no system sleep
    from the Energy Saver control panel); the display may still go off. To
    turn it off: `macdbg site --command "PREF keep_awake 0"`.
+   From 0.4.1 it also keeps **Sherlock's indexing** off while it runs (Mac
+   OS 9 indexes daily at 0:00 by default, which takes hours and slows tests
+   down): it quits the scheduler and stops an indexing that is running. The
+   index begun so far stays as a partial one and Sherlock's settings are not
+   changed; when you quit the agent, the schedule applies again. By hand:
+   `macdbg indexing --action status|stop|off|on` (`stop` = end it now, `on` =
+   allow indexing, `off` = the default). It is only stopped while the Finder,
+   the agent or the indexing itself is in front, never behind a game; with
+   the tick "I am using this Mac" set, a running indexing is left alone.
 3. From then on `macdbg` keeps the agent up to date by itself (see
    "Projects and updates").
 4. For the LaunchAPPL listener, quit LaunchAPPLServer or remove it from
@@ -572,6 +581,17 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU with the agent (ports 12121, 21
 ```bash
 python3 -m unittest discover tests
 ```
+
+Status 0.4.1 (2026-12-31, not released yet): 108 host unit tests, one of
+them red (`test_result_of_a_job_is_not_lost`, as before; it passes alone, in
+the whole suite jobs of other tests disturb it).
+**New: no Sherlock indexing while the agent runs.** In QEMU (Mac OS 9.2.2):
+scheduler quit at boot, a running indexing stopped automatically and with
+`stop` (mostly 5 – 10 s, once 43 s), also behind the Finder; nothing starts
+over midnight (with `on` it starts at 0:01); after the agent quits, the
+scheduler runs again. iMac G3: the way to stop it found by hand on a real
+indexing, then update 0.4.0 → 0.4.1 and a started scheduler quit. Not tested:
+Mac OS 8.6 – 9.1, Classic, the tick during an indexing, a game in front.
 
 Status 0.4.0 (2026-12-30): 89 host unit tests pass.
 **New: tick and claims in the agent's window**, in step with the TUI. Checked

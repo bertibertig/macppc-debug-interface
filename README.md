@@ -86,6 +86,16 @@ noch für den allerersten Transport gebraucht (oder gar nicht, per Diskette/CD).
    Ab 0.3.8 hält der Agent den Mac wach, solange er läuft (kein Ruhezustand
    durch das Kontrollfeld „Energie sparen“); der Bildschirm darf weiter
    ausgehen. Abschalten: `macdbg site --command "PREF keep_awake 0"`.
+   Ab 0.4.1 hält er auch die **Sherlock-Indizierung** ab, solange er läuft
+   (Mac OS 9 indiziert ab Werk täglich um 0:00 Uhr, das dauert Stunden und
+   bremst Tests): Er beendet den Zeitplaner und bricht eine laufende
+   Indizierung ab. Der angefangene Index bleibt als Teilindex, an Sherlocks
+   Einstellungen ändert sich nichts; beendest du den Agent, gilt der Zeitplan
+   wieder. Von Hand: `macdbg indexing --action status|stop|off|on` (`stop` =
+   jetzt abbrechen, `on` = Indizierung erlauben, `off` = Standard).
+   Abgebrochen wird nur, wenn Finder, Agent oder die Indizierung selbst
+   vorn ist, nie hinter einem Spiel; mit gesetztem Häkchen „I am using this
+   Mac“ bleibt eine laufende Indizierung unangetastet.
 3. Danach hält `macdbg` den Agent selbst aktuell (siehe „Projekte und Updates“).
 4. Für den LaunchAPPL-Listener LaunchAPPLServer beenden bzw. aus den
    Startobjekten nehmen (beide wollen Port 1984).
@@ -581,6 +591,18 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU mit Agent (Ports 12121, 2122-21
 ```bash
 python3 -m unittest discover tests
 ```
+
+Stand 0.4.1 (2026-12-31, noch nicht veröffentlicht): 108 Host-Unit-Tests,
+davon einer rot (`test_result_of_a_job_is_not_lost`, schon vorher; einzeln
+grün, in der Gesamtsuite stören ihn Jobs anderer Tests).
+**Neu: Sherlock-Indizierung aus, solange der Agent läuft.** In QEMU (Mac OS
+9.2.2): Zeitplaner beim Hochfahren beendet, laufende Indizierung von selbst
+und mit `stop` abgebrochen (meist 5 – 10 s, einmal 43 s), auch hinter dem
+Finder; über Mitternacht startet nichts (mit `on` startet sie um 0:01 Uhr);
+nach dem Beenden des Agents läuft der Zeitplaner wieder. iMac G3: Ablauf an
+einer echten Indizierung von Hand ermittelt, danach Update 0.4.0 → 0.4.1 und
+gestarteter Zeitplaner beendet. Nicht getestet: Mac OS 8.6 – 9.1, Classic,
+Häkchen während einer Indizierung, Spiel im Vordergrund.
 
 Stand 0.4.0 (2026-12-30): 89 Host-Unit-Tests grün.
 **Neu: Häkchen und Reservierungen im Agent-Fenster**, abgeglichen mit der TUI.

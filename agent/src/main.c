@@ -21,8 +21,9 @@
 #include <MacMemory.h>
 
 Prefs gPrefs = {.port = 2121, .pasvLow = 2122, .pasvHigh = 2129, .idleSleep = 30, .launchapplPort = 1984,
-                .autostartDelay = 10, .keepAwake = 1};
+                .autostartDelay = 10, .keepAwake = 1, .stopIndexing = 1};
 int gQuit;
+int gQuitAlone;
 short gDataVRef;
 long gDataDirID;
 unsigned long gQuietUntil;
@@ -58,6 +59,7 @@ static void ParsePrefs(char *text)
             else if (!strcmp(line, "autostart")) gPrefs.autostart = atoi(v);
             else if (!strcmp(line, "autostart_delay")) gPrefs.autostartDelay = atol(v);
             else if (!strcmp(line, "keep_awake")) gPrefs.keepAwake = atoi(v);
+            else if (!strcmp(line, "stop_indexing")) gPrefs.stopIndexing = atoi(v) != 0;
             else if (!strcmp(line, "in_use")) gPrefs.inUse = atoi(v) != 0;
             else if (!strcmp(line, "access_id")) snprintf(gPrefs.accessId, sizeof gPrefs.accessId, "%s", v);
             else if (!strcmp(line, "autostart_path")) snprintf(gPrefs.autostartPath, sizeof gPrefs.autostartPath, "%s", v);
@@ -101,6 +103,8 @@ void SavePrefs(void)
              "idle_sleep=%ld\r"
              "# 1 = keep the Mac out of system sleep while the agent runs (the display may sleep)\r"
              "keep_awake=%d\r"
+             "# 1 = no Sherlock indexing while the agent runs\r"
+             "stop_indexing=%d\r"
              "# LaunchAPPL-compatible listener (Retro68 LaunchAPPL -e tcp), 0 = off\r"
              "launchappl_port=%u\r"
              "# 1 = quit a running LaunchAPPLServer that holds the port\r"
@@ -117,6 +121,7 @@ void SavePrefs(void)
              "in_use=%d\r"
              "access_id=%s\r",
              gPrefs.port, gPrefs.pasvLow, gPrefs.pasvHigh, gPrefs.password, gPrefs.idleSleep, gPrefs.keepAwake,
+             gPrefs.stopIndexing,
              gPrefs.launchapplPort, gPrefs.launchapplTakeover, gPrefs.autostart, gPrefs.autostartDelay,
              gPrefs.autostartPath, gPrefs.projectName, gPrefs.projectDir, gPrefs.projectApp,
              gPrefs.inUse, gPrefs.accessId);
@@ -135,7 +140,8 @@ void SavePrefs(void)
 int SetPref(const char *key, const char *value)
 {
     static const char *keys[] = {"pasv_low", "pasv_high", "password", "idle_sleep", "launchappl_port",
-                                 "launchappl_takeover", "autostart", "autostart_delay", "autostart_path", "keep_awake", NULL};
+                                 "launchappl_takeover", "autostart", "autostart_delay", "autostart_path", "keep_awake",
+                                 "stop_indexing", NULL};
     char line[320];
     for (int i = 0; keys[i]; i++) {
         if (strcmp(keys[i], key)) continue;
@@ -177,9 +183,9 @@ static void LoadPrefs(void)
     FSRead(ref, &count, text);
     FSClose(ref);
     text[count] = 0;
-    int complete = strstr(text, "autostart_path=") != NULL;
+    int complete = strstr(text, "stop_indexing=") != NULL;
     ParsePrefs(text);
-    /* prefs from 0.1 lack the new keys: write them so they can be edited */
+    /* prefs of older agents lack the new keys: write them so they can be edited */
     if (!gPrefs.accessId[0]) { NewAccessId(); complete = 0; }
     if (!complete || moved) SavePrefs();
     if (moved) LogLine("prefs moved to the Preferences folder");
@@ -261,7 +267,7 @@ static void DoMenu(long choice)
     } else if (menu == kFileMenu) {
         if (item == kItemUse) AccessToggle();
         else if (item == kItemCancel) AccessCancel();
-        else if (item == kItemQuit) gQuit = 1;
+        else if (item == kItemQuit) gQuit = gQuitAlone = 1;
     }
     HiliteMenu(0);
 }
@@ -529,6 +535,7 @@ int main(void)
         SiteIdle();
         DbgIdle();
         AccessIdle();
+        IndexingIdle();
         KeepAwakeIdle();
         if (cleanupAt && TickCount() >= cleanupAt) {
             cleanupAt = 0;
@@ -554,5 +561,6 @@ int main(void)
     DbgShutdown();
     LaunchShutdown();
     NetShutdown();
+    if (gQuitAlone) IndexingRestore(); /* last: may let an updated agent start */
     return 0;
 }
