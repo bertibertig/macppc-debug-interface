@@ -555,7 +555,9 @@ Stand 0.4.0 (2026-12-30): 89 Host-Unit-Tests grün.
 In QEMU (Mac OS 9.2.2) geprüft: Häkchen am Mac und in der TUI in beide
 Richtungen, Abbrechen während eines Uploads, LaunchAPPL abgewiesen, Häkchen
 nach Stromausfall und Agent-Update noch gesetzt. Power Mac G4: Update
-0.3.9 → 0.4.0, Reservierung angezeigt; dort nicht geklickt.
+0.3.9 → 0.4.0, Reservierung angezeigt; dort nicht geklickt. iMac G3: Update
+0.3.9 → 0.4.0, Häkchen und Abbrechen am Mac per ferngesteuertem Klick,
+Häkchen von macdbg aus.
 
 Stand 0.3.9 (2026-12-29, nicht einzeln veröffentlicht): 63 Host-Unit-Tests grün.
 **Behoben: Der Mac antwortet auf Ping, der Agent aber nicht mehr.** Kam eine

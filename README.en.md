@@ -548,7 +548,8 @@ Status 0.4.0 (2026-12-30): 89 host unit tests pass.
 in QEMU (Mac OS 9.2.2): tick at the Mac and in the TUI both ways, cancelling
 during an upload, LaunchAPPL refused, tick still set after a power cut and an
 agent update. Power Mac G4: update 0.3.9 → 0.4.0,
-reservation shown; not clicked there.
+reservation shown; not clicked there. iMac G3: update 0.3.9 → 0.4.0, tick and
+cancel at the Mac by remote click, tick set from macdbg.
 
 Status 0.3.9 (2026-12-29, not released separately): 63 host unit tests pass.
 **Fixed: the Mac answers ping, but the agent no longer answers.** When a
