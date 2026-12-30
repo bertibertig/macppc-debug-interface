@@ -91,6 +91,12 @@ def ensure_agent_current(t, force: bool = False, progress=None) -> dict:
     return {"updated": True, "from": build or version, "to": want, "reply": reply}
 
 
+def host_update_enabled() -> bool:
+    """May this MCP server restart itself on new code? The same switch as for
+    the agents, without the Macs' own."""
+    return auto_update_enabled({})
+
+
 def auto_update_enabled(t) -> bool:
     """Off with MACDBG_AUTO_UPDATE=0, "auto_update": false in targets.json, or
     in the target's agent entry (macdbg auto_update off [--target id])."""
@@ -506,8 +512,8 @@ def op_framework_version(probe=True, fetch=False):
     return out
 
 
-@op("framework", "Automatic agent update on/off: when status or a project action finds an older "
-    "agent, macdbg replaces it (never with an older build). Without `state` it shows the "
+@op("framework", "Automatic update on/off: the first access to a Mac replaces an older agent (never "
+    "with an older build), and MCP servers restart on new host code. Without `state` it shows the "
     "setting; with --target it applies to that Mac only. MACDBG_AUTO_UPDATE=0 turns it off "
     "for one shell.", target=Param(str, None, "only this target (default: all)"),
     state=Param(str, None, "on or off (omit to show)", ["on", "off"]))

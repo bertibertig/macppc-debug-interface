@@ -165,6 +165,36 @@ except (OSError, subprocess.TimeoutExpired):
     _LOADED_HEAD = ""
 
 
+NEWS: list[str] = []  # what the session has to be told with the next answer
+
+
+def new_host_code() -> bool:
+    """The checkout has another committed version of this package than this
+    process runs, and it loads. Uncommitted work does not count."""
+    try:
+        head = git("rev-parse", "--short", "HEAD", timeout=10).stdout.strip()
+        if not _LOADED_HEAD or not head or head == _LOADED_HEAD:
+            return False
+        if git("diff", "--quiet", _LOADED_HEAD, head, "--", "macdbg", timeout=10).returncode != 1:
+            return False
+        if git("status", "--porcelain", "--", "macdbg", timeout=10).stdout.strip():
+            return False
+        return subprocess.run([sys.executable, "-c", "import macdbg.mcp_server"], cwd=REPO, timeout=30,
+                              capture_output=True, env={**os.environ, "PYTHONPATH": REPO}).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def changes_since(head: str) -> list[str]:
+    """Subjects of the commits to this package since head, newest first."""
+    if not re.fullmatch(r"[0-9a-f]{7,40}", head):
+        return []
+    try:
+        return git("log", "--format=%s", "-8", f"{head}..HEAD", "--", "macdbg", timeout=10).stdout.splitlines()
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+
+
 def loaded_head() -> str:
     """The commit this process was started from."""
     return _LOADED_HEAD

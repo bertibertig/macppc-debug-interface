@@ -25,6 +25,7 @@ class Job:
         self.error: str | None = None
         self.log: list[str] = []
         self.claims: list[tuple[dict, str]] = []  # the Macs, reserved while it runs
+        self.fetched = False  # its result was asked for after the end
         self.said = 0  # lines ever logged (the log keeps the last 200)
         self.progress: dict | None = None  # x/y meter of a long copy (set_progress)
         self.thread = threading.Thread(target=self._run, args=(func, args, kwargs), daemon=True)
@@ -84,13 +85,21 @@ def start(kind: str, target: str, func, *args, **kwargs) -> Job:
 def get(job_id: str) -> Job:
     if job_id not in _jobs:
         raise KeyError(f"unknown job {job_id} (jobs live only as long as this macdbg process)")
-    return _jobs[job_id]
+    job = _jobs[job_id]
+    job.fetched = job.fetched or job.finished is not None
+    return job
 
 
 def wait(job_id: str, timeout: float) -> Job:
     job = get(job_id)
     job.thread.join(timeout)
-    return job
+    return get(job_id)
+
+
+def unfinished() -> bool:
+    """A job runs, or ended lately and nobody has asked for its result yet."""
+    return any(job.finished is None or not job.fetched and job.finished > time.time() - 1800
+               for job in list(_jobs.values()))
 
 
 def all_jobs() -> list[dict]:

@@ -450,6 +450,11 @@ def publish(t: dict):
 # changing it
 # ----------------------------------------------------------------------------------
 
+def job_on(t: dict) -> bool:
+    """A job or autotest of any process runs on this Mac."""
+    return any(c.get("pid") for c in _now().get(mac_key(t), {}).get("claims", []))
+
+
 def user_has(t: dict) -> bool:
     return bool(_load().get(mac_key(t), {}).get("user"))
 

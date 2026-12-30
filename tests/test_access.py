@@ -9,7 +9,7 @@ import threading
 import unittest
 from unittest import mock
 
-from macdbg import access, cli, config, ftpd, jobs, ops
+from macdbg import access, cli, config, ftpd, jobs, ops, ops_projects, update
 from macdbg.mcp_server import Server
 
 
@@ -294,6 +294,33 @@ class AccessTest(unittest.TestCase):
             out = Server(open(os.devnull, "w")).answer("mac_access", {})
         self.assertIn("perf run", out["content"][-1]["text"])
         self.assertIn("mac_release", out["content"][-1]["text"])
+
+    def contact(self, reply, **patches):
+        """The first op of a session on an agent that answers so."""
+        ops._CONTACTED.clear()
+        self.addCleanup(ops._CONTACTED.clear)
+        self.addCleanup(update.NEWS.clear)
+        result = {"updated": True, "from": "0ld", "to": "new"}
+        with self.session("a"), mock.patch.object(ops.MacFTP, "site", return_value=reply), \
+                mock.patch.object(ops_projects, "_auto_update", return_value=result) as up:
+            self.call("ls", target="mac")
+            self.call("ls", target="mac")
+        return up.call_count
+
+    def test_first_access_updates_an_old_agent_once(self):
+        self.assertEqual(self.contact("MacDbgAgent 0.3.9 build 0ld PPC"), 1)
+        self.assertIn("0ld -> new", update.NEWS[0])
+
+    def test_current_agent_is_left_alone(self):
+        self.assertEqual(self.contact(f"MacDbgAgent 0.4.0 build {update.agent_source_hash()} PPC"), 0)
+
+    def test_no_agent_update_under_a_job(self):
+        with self.session("a"):
+            job = access.claim(self.mac, note="job", job=True)
+        self.assertEqual(self.contact("MacDbgAgent 0.3.9 build 0ld PPC"), 0)
+        with self.session("a"):
+            access.release(self.mac, job)
+        self.assertEqual(self.contact("MacDbgAgent 0.3.9 build 0ld PPC"), 1)
 
     def test_many_at_once(self):
         def one(n):

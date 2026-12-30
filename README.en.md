@@ -277,8 +277,7 @@ note; `scope=session` this session only, `scope=project` every session of the
 port; `wait` waits until it is free), `mac_release` gives it back,
 `mac_access` shows who has it. Jobs and autotests reserve their Mac by
 themselves while they run. Others are refused with a clear message. The state
-is in `access.json` next to `targets.json`. MCP servers already running know
-new rules only after a restart.
+is in `access.json` next to `targets.json`.
 
 **No idle Macs, no deadlocks.** Sessions reserve a Mac right before the test
 and give it back as soon as they are done, wait for something, are blocked or
@@ -328,9 +327,10 @@ are picked from a list (arrow keys, typing jumps to the name, Enter, Esc
 cancels; with `a`, "+ new" registers a new project).
 
 Updates: the agent's build id is a hash of its sources. If the agent on a
-Mac differs, `status` (from 0.3.8, also the TUI's watch) and
-`project_select`/`project_run` replace it automatically (`SITE UPDATE`, a
-few seconds). An agent newer than the checkout is never set back to an
+Mac differs, a session's first access to that Mac replaces it automatically
+(`SITE UPDATE`, a few seconds), whatever the command; `status`,
+`project_select` and `project_run` check every time. While a job runs there,
+the update waits for the next access after it. An agent newer than the checkout is never set back to an
 older one. To turn it off: `macdbg auto_update --state off` (all Macs) or
 with `--target <id>` (that Mac only), back on with `--state on`; without
 `--state` it shows the setting. `MACDBG_AUTO_UPDATE=0` turns it off for one
@@ -338,6 +338,13 @@ shell. `macdbg framework_update` fetches new
 commits (`git pull --ff-only`), tests, rebuilds the agent, rolls it out and
 restarts the MCP server on the new code. `framework_version` shows the
 state.
+
+The MCP servers of running sessions keep themselves current, too: every 30 s
+they look whether the checkout has new committed code (uncommitted work does
+not count), and then restart as soon as no call, no job, no video recording
+and no FTP server of their own runs and every job's result has been fetched
+(at most 30 min after its end). Below the next answer the session reads what is new and
+which instructions apply now. `auto_update --state off` turns this off, too.
 
 ## Debugging and testing (since 0.3)
 
@@ -546,9 +553,8 @@ claude mcp add --scope user macdbg --env PYTHONPATH=/path/to/macppc-debug-interf
 ```
 
 Inside the repo folder itself the bundled `.mcp.json` is enough. Every CLI
-command is a tool (same parameters). After an update of macdbg restart the
-MCP server (or use `framework_update`), otherwise it keeps running with the
-old code. Long runs (`launchappl_run`, `wait_exit`, `shell --background`)
+command is a tool (same parameters). After an update of macdbg the MCP
+server restarts itself (see "Projects and updates"). Long runs (`launchappl_run`, `wait_exit`, `shell --background`)
 return a job id → `job_wait`. `screenshot` also returns the PNG directly as
 an image.
 

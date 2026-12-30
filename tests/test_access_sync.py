@@ -157,7 +157,7 @@ class SyncTest(unittest.TestCase):
         self.agent.user = 1
         with self.user():
             ops.OPS["ps"].func(target="mac")
-        self.assertEqual(self.agent.commands, ["SITE PS"])
+        self.assertEqual([c for c in self.agent.commands if c != "SITE VERSION"], ["SITE PS"])
 
     def test_tick_stops_an_open_connection(self):
         with self.session("a"), ops.agent(self.mac) as a:

@@ -230,13 +230,15 @@ Ein Port ist ein **Projekt** im selben `targets.json`:
   (`python3 -m macdbg.update hash`); `tools/build-agent.sh` kompiliert sie
   ein (`SITE VERSION` → `MacDbgAgent 0.2.0 build 67697ef2 …`) und legt sie
   als `MacDbgAgent.build` neben die `.bin`.
-- `status` (ab 0.3.8), `project_select` und `project_run` ersetzen einen
-  veralteten Agent automatisch (`SITE UPDATE`, ~3 s), solange kein Job auf
+- Der erste Zugriff einer Session auf einen Mac, `status`, `project_select`
+  und `project_run` ersetzen einen veralteten Agent automatisch (`SITE UPDATE`, ~3 s), solange kein Job auf
   dem Ziel läuft. Ist der Agent neuer als `AGENT_VERSION` im Checkout, bleibt
   er (kein Rückschritt; `agent_update --force` erzwingt es). Abschalten:
   `auto_update --state off [--target id]` (schreibt `"auto_update": false`
   global oder in den `agent`-Eintrag des Ziels) oder `MACDBG_AUTO_UPDATE=0`.
   `agent_update` erzwingt es einzeln.
+- MCP-Server starten sich auf neuem committeten Host-Code selbst neu (alle
+  30 s geprüft, nur wenn nichts läuft) und sagen es ihrer Session.
 - `framework_update`: `git pull --ff-only` (nur mit Upstream und sauberem
   Baum) → Unit-Tests (bei Fehler Abbruch, nichts wird ausgerollt) → Agent
   neu bauen → an alle Agent-Ziele, die abweichen (in einem Unterprozess mit

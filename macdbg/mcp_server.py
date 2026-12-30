@@ -10,9 +10,11 @@ import threading
 import time
 import traceback
 
-from . import __version__, access, jobs, update
-from .ops import OPS, Image, OpError, REQUIRED
+from . import __version__, access, ftpd, jobs, update
+from .ops import OPS, Image, OpError, REQUIRED  # first: it registers the other ops_*
+from . import ops_projects, ops_test  # noqa: E402
 
+LOOK_FOR_CODE = 30.0  # seconds between two looks for new host code
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 INSTRUCTIONS = (
     "macdbg drives real PowerPC Macs (Mac OS 8.6-9.2.2 via MacDbgAgent/LaunchAPPL/FTP, "
@@ -104,9 +106,12 @@ class Server:
         """The tool's result, and what the session has to know about its Macs."""
         result = self.call_tool(name, arguments)
         try:
-            result["content"] += [{"type": "text", "text": f"NOTE {note}"} for note in access.notes()]
+            notes = access.notes()
         except (OSError, ValueError):
-            pass  # a broken access.json is reported by whatever uses a Mac
+            notes = []  # a broken access.json is reported by whatever uses a Mac
+        while update.NEWS:
+            notes.append(update.NEWS.pop(0))
+        result["content"] += [{"type": "text", "text": f"NOTE {note}"} for note in notes]
         return result
 
     def handle(self, message: dict):
@@ -140,17 +145,24 @@ class Server:
                        "error": {"code": -32603, "message": str(error)}})
 
     def restart_when_idle(self):
-        """After framework_update changed the host code: re-exec on the new
-        code once no tool call and no job runs (stdin/stdout stay connected)."""
+        """After framework_update, or when the checkout has new committed host
+        code: re-exec on it once nothing is lost by it (stdin/stdout stay
+        connected)."""
+        look = time.time() + LOOK_FOR_CODE
         while True:
             time.sleep(1)
+            if not update.RESTART_PENDING and time.time() >= look:
+                look = time.time() + LOOK_FOR_CODE
+                try:
+                    update.RESTART_PENDING = ops_projects.host_update_enabled() and update.new_host_code()
+                except Exception:  # a broken targets.json: reported by the tools
+                    pass
             if not update.RESTART_PENDING:
                 continue
             with self.lock:
-                busy = self.active or any(j["state"] == "running" for j in jobs.all_jobs())
-                if not busy:
+                if not (self.active or jobs.unfinished() or ops_test._VIDEO or ftpd.BACKGROUND.server):
                     self.out.flush()
-                    os.environ["MACDBG_MCP_RESTARTED"] = "1"
+                    os.environ["MACDBG_MCP_RESTARTED"] = update.loaded_head() or "1"
                     os.execv(sys.executable, [sys.executable, "-m", "macdbg", "mcp"])
 
     def run(self, stream=None):
@@ -159,7 +171,13 @@ class Server:
             raw = sys.stdin.buffer.raw
             stream = iter(lambda: raw.readline().decode("utf-8", "replace"), "")
             threading.Thread(target=self.restart_when_idle, daemon=True).start()
-            if os.environ.pop("MACDBG_MCP_RESTARTED", None):
+            before = os.environ.pop("MACDBG_MCP_RESTARTED", None)
+            if before:
+                # the client read the instructions of the old code: tell the session
+                news = "; ".join(update.changes_since(before))
+                update.NEWS.append(f"macdbg was updated and its MCP server restarted on {update.loaded_head()}"
+                                   + (f" (new: {news})" if news else "")
+                                   + f". Its instructions now, in place of the old ones: {INSTRUCTIONS}")
                 self.send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
         for line in stream:
             line = line.strip()

@@ -75,11 +75,47 @@ def _has(t, backend):
     return isinstance(t.get(backend), dict)
 
 
+_CONTACTED: set[tuple] = set()  # agents this process has compared with the checkout
+
+
+def _first_contact(t):
+    """Whatever a session does first on a Mac brings its agent up to date (not
+    while a job runs there: then at the next contact)."""
+    from . import update
+    address = (t["agent"].get("host", t.get("host")), t["agent"].get("port", 2121))
+    if address in _CONTACTED or not update.checkout_present():
+        return
+    _CONTACTED.add(address)  # first of all: the update itself uses agent()
+    try:
+        with agent(t) as a:
+            version, build = update.parse_version(a.site("VERSION"))
+    except ftplib.error_perm:
+        return  # another FTP server
+    except BaseException:
+        _CONTACTED.discard(address)
+        raise
+    if not version or build == update.agent_source_hash():
+        return
+    if access.job_on(t):
+        _CONTACTED.discard(address)
+        return
+    from .ops_projects import _auto_update
+    result = _auto_update(t) or {}
+    if result.get("updated"):
+        update.NEWS.append(f"{t['id']}: the agent on this Mac was updated ({version} build {result['from']} -> "
+                           f"{result['to']}).")
+    elif result.get("error") or result.get("skipped"):
+        update.NEWS.append(f"{t['id']}: the agent on this Mac is not up to date: "
+                           f"{result.get('error') or result['skipped']}")
+
+
 @contextlib.contextmanager
 def agent(t, probe=False):
     """probe=True: one short attempt (freeze detection) instead of patient retries."""
     if not _has(t, "agent"):
         raise OpError(f"target {t['id']} has no 'agent' entry")
+    if not probe:
+        _first_contact(t)
     a = t["agent"]
     conn = MacFTP(a.get("host", t["host"]), a.get("port", 2121), a.get("user", "macdbg"),
                   a.get("password", ""), a.get("root", t.get("root", "")),

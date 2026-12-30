@@ -283,8 +283,7 @@ macdbg in_use free --target powermacG4   # Reservierungen aller Sessions wegnehm
 `mac_release` gibt ihn zurück, `mac_access` zeigt, wer ihn hat. Jobs und
 Autotests reservieren ihren Mac von selbst, solange sie laufen. Andere
 bekommen eine klare Absage. Der Stand liegt in `access.json` neben
-`targets.json`. Schon laufende MCP-Server kennen neue Regeln erst nach einem
-Neustart.
+`targets.json`.
 
 **Kein Leerlauf, keine Deadlocks.** Sessions reservieren erst direkt vor dem
 Test und geben den Mac zurück, sobald sie fertig sind, auf etwas warten,
@@ -335,9 +334,10 @@ werden dabei aus einer Liste gewählt (Pfeiltasten, Tippen springt zum
 Namen, Enter, Esc bricht ab; bei `a` legt „+ new“ ein neues Projekt an).
 
 Updates: Die Build-ID des Agents ist ein Hash seiner Quellen. Weicht der
-Agent auf einem Mac ab, ersetzen `status` (ab 0.3.8, auch die Überwachung
-in der TUI) und `project_select`/`project_run` ihn automatisch
-(`SITE UPDATE`, ein paar Sekunden). Ein Agent, der neuer ist als der
+Agent auf einem Mac ab, ersetzt ihn der erste Zugriff einer Session auf
+diesen Mac automatisch (`SITE UPDATE`, ein paar Sekunden), egal mit welchem
+Befehl; `status`, `project_select` und `project_run` prüfen jedes Mal. Läuft
+dort gerade ein Job, wartet das Update bis zum nächsten Zugriff danach. Ein Agent, der neuer ist als der
 Checkout, wird nicht auf einen älteren Stand zurückgesetzt. Abschalten:
 `macdbg auto_update --state off` (alle Macs) oder mit `--target <id>` (nur
 dieser Mac), wieder an mit `--state on`; ohne `--state` zeigt es den Stand.
@@ -345,6 +345,14 @@ dieser Mac), wieder an mit `--state on`; ohne `--state` zeigt es den Stand.
 holt neue Commits (`git pull --ff-only`), testet, baut den Agent neu, rollt
 ihn aus und startet den MCP-Server auf dem neuen Code neu.
 `framework_version` zeigt den Stand.
+
+Auch die MCP-Server laufender Sessions halten sich selbst aktuell: Alle 30 s
+sehen sie nach, ob im Checkout neuer Code committet ist (nicht committete
+Arbeit zählt nicht), und starten sich dann neu, sobald kein Aufruf, kein Job,
+keine Videoaufnahme und kein eigener FTP-Server läuft und jedes Job-Ergebnis
+abgeholt ist (höchstens 30 min nach dessen Ende). Unter der nächsten Antwort
+steht für die Session, was neu ist und welche Anweisungen jetzt gelten.
+`auto_update --state off` schaltet auch das ab.
 
 ## Debuggen und Testen (ab 0.3)
 
@@ -555,8 +563,7 @@ claude mcp add --scope user macdbg --env PYTHONPATH=/pfad/zum/macppc-debug-inter
 
 Im Repo-Ordner selbst reicht die mitgelieferte `.mcp.json`. Jeder
 CLI-Befehl ist ein Tool (gleiche Parameter). Nach einem Update von macdbg
-den MCP-Server neu starten (oder `framework_update` benutzen), sonst läuft
-er mit dem alten Code weiter. Lange Läufe
+startet sich der MCP-Server selbst neu (siehe „Projekte und Updates“). Lange Läufe
 (`launchappl_run`, `wait_exit`, `shell --background`) liefern eine Job-ID →
 `job_wait`. `screenshot` gibt das PNG auch direkt als Bild zurück.
 
