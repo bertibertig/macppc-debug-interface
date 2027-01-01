@@ -107,6 +107,16 @@ int DbgBusy(void);
 void DbgCommand(const char *verb, const char *args, ReplyFn reply, void *ctx);
 const char *DbgStatus(void);
 
+/* ---- video.c: screen and sound recording (client/mdbrec.h) ---- */
+void VideoInit(void);
+void VideoIdle(void);
+void VideoShutdown(void);
+void VideoByUser(int user); /* whose the next recording is */
+int VideoReady(void);
+long VideoSleep(void);
+long VideoTake(unsigned char *to, long max);
+void VideoCommand(char *args, ReplyFn reply, void *ctx);
+
 /* ---- access.c: who uses this Mac ---- */
 int AccessUserHas(void);
 void AccessToggle(void);

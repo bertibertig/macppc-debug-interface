@@ -387,8 +387,19 @@ def crash_info(t, psn: str | None = None) -> dict:
     return {"debug_state": "crashed", "app": st.get("app"), "last_log": lines[-40:]}
 
 
-def _watch_run(t, p, run_id, psn, timeout, progress=None):
+def _watch_run(t, p, run_id, psn, timeout, record=None, progress=None):
     """Job: wait until the app is gone, then fetch its logs into the run."""
+    from . import ops_video
+    try:
+        out = _watch_app(t, p, run_id, psn, timeout, progress)
+    finally:
+        video = record and ops_video.stop_quietly(t, progress, project=p["id"], run=run_id)
+        if video:
+            runs.update(run_id, p.get("repo"), video=video)
+    return {**out, "video": video} if video else out
+
+
+def _watch_app(t, p, run_id, psn, timeout, progress=None):
     base, start, misses = p.get("repo"), time.time(), 0
     result = "exited"
     while True:
@@ -446,8 +457,11 @@ def _launchappl_project(t, p, binary, run_id, progress=None):
     method=Param(str, None, "agent or launchappl (default: project's launch)", ["agent", "launchappl"]),
     timeout=Param(float, 0.0, "stop watching after seconds (0 = until the app quits)"),
     wait=Param(float, 0.0, "seconds to block for the job before returning"),
-    keep_logs=Param(bool, False, "do not delete the log files first"))
-def op_project_run(project=None, binary=None, method=None, timeout=0.0, wait=0.0, keep_logs=False):
+    keep_logs=Param(bool, False, "do not delete the log files first"),
+    record=Param(str, None, "record the run into its folder (video.mp4): doc (up to 30 pictures/s + sound) or "
+                 "bench (few pictures, at most 0.5 percent of the time); launch method agent only", ["doc", "bench"]))
+def op_project_run(project=None, binary=None, method=None, timeout=0.0, wait=0.0, keep_logs=False, record=None):
+    from . import ops_video
     p = _project(project)
     t = _target(p["target"])
     if not _has(t, "agent"):
@@ -458,12 +472,23 @@ def op_project_run(project=None, binary=None, method=None, timeout=0.0, wait=0.0
     method = method or p["launch"]
     out = {"project": p["id"], "target": t["id"], "method": method}
     out["agent_update"] = _auto_update(t)
-    out["agent"], psn = launch_project(t, p, binary, method, keep_logs)
-    record = runs.new_run(t, f"project-{method}", binary, base=p.get("repo"), project=p["id"],
-                          app=_rpath(p, p["app"]))
+    if record and method != "agent":
+        raise OpError("record needs the launch method agent")
+    mode, record = record, runs.new_run(t, f"project-{method}", binary, base=p.get("repo"), project=p["id"],
+                                        app=_rpath(p, p["app"]))
+    if mode:
+        out["video"] = ops_video.video_start(
+            t, os.path.join(runs.artifact_dir(record["id"], p.get("repo")), "video.mp4"), mode)
+    try:
+        out["agent"], psn = launch_project(t, p, binary, method, keep_logs)
+    except BaseException as error:
+        runs.update(record["id"], p.get("repo"), result=f"not started: {error}")
+        if mode:
+            ops_video.recording_stop(t)
+        raise
     if method == "agent":
         record = runs.update(record["id"], p.get("repo"), psn=psn)
-        job = jobs.start("project_run", t["id"], _watch_run, t, p, record["id"], psn, timeout)
+        job = jobs.start("project_run", t["id"], _watch_run, t, p, record["id"], psn, timeout, mode)
         out["psn"] = psn
     else:
         job = jobs.start("project_run", t["id"], _launchappl_project, t, p, binary, record["id"])

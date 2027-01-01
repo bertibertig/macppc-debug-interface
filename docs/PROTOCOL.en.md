@@ -63,6 +63,7 @@ ABOR STAT HELP SITE`. No active mode (`PORT` → 502).
 | `SITE TIME [SET YYYY-MM-DD HH:MM:SS]` | `YYYY-MM-DD HH:MM:SS secs=N` — read/set the clock (local time, 1904–2040, `SetDateTime`; bypasses the control panel's year limit) |
 | `SITE DBG …` | Debug area, see below |
 | `SITE REC START\|STOP\|DUMP [from]` | Record input, see below |
+| `SITE VIDEO …` | Record screen and sound, see below |
 | `SITE VERSION` | `MacDbgAgent <version> build <id> PPC OpenTransport` (`id` = hash of the agent sources) |
 | `SITE ACCESS` | (from 0.4.0) who uses the Mac: `id=` (these agent settings), `user=` 0/1 (the tick), `rev=` (the list shown), `cancelled=` for each claim cancelled at the Mac. Works while the tick is set; not in the log |
 | `SITE ACCESS USER` | this connection is the user's: the tick does not concern it |
@@ -127,6 +128,39 @@ queue (key presses shorter than one sample). `REC DUMP from` returns
 host turns this into a script (`click`, `key`, `keydown`/`keyup` …). The
 recording sees only real input, not the synthetic input from the SITE
 commands.
+
+### Recording (`SITE VIDEO`, after 0.4.1)
+
+| Command | Effect |
+|---|---|
+| `VIDEO START [mode=doc\|bench] [fps100=N] [budget=N] [step=N] [mem=KB] [audio=0\|1]` | start recording: pictures per 100 s, share of the time in per mille, every `step`-th pixel (0 = automatic), ring size |
+| `VIDEO STOP` / `STATE` | end / status: `on= mode= elapsed_ms= frames= same= dropped= full= cost_us= worst_us= pending= bytes= hook= audio_frames= audio_lost=` |
+| `VIDEO STREAM` | after `PASV`: the recording as a download that ends with it (in `bench` mode fetch it after `STOP` only) |
+| `VIDEO FREE` | release the memory |
+
+The agent publishes a small block as Gestalt `'MDrc'`
+(`client/mdbrec.h`), apart from the debug area so that older apps keep
+working. Ring and comparison picture are in temporary memory, the sound ring
+in the system heap (written in the sound callback). When an app calls
+`MDB_Frame`, the agent leaves the pictures to it; otherwise it reads the main
+screen in slices of at most 8 ms (`bench`: 2 ms). A `doc` recording nobody
+fetches for 30 s and a `bench` recording after an hour end by themselves.
+
+The stream consists of records, big endian, their length always a multiple of 32:
+
+| Offset | Field |
+|---|---|
+| 0 | `'MDRF'` |
+| 4 | type: `V` picture, `A` sound, `P` padding, `E` end |
+| 5 | 1 = complete picture |
+| 8 | u32 total length, u32 payload length |
+| 16 | u64 microseconds since the start |
+| 24 | `V`: u16 width, u16 height, u16 `step`, u16 cost in 10 µs; `A`: u32 rate, u16 channels, u16 bits; `E`: u32 pictures, u32 dropped |
+| 32 | payload |
+
+Picture: per line a mask of u32s (1 bit per 16-pixel block, highest bit
+first), then the changed blocks of 32 bytes (xRRRRRGGGGGBBBBB). Sound: PCM
+as handed over (16-bit signed, 8-bit unsigned). `macdbg/video.py` makes an MP4 of it.
 
 ### MDSH image format (SITE SHOT)
 

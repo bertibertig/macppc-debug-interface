@@ -14,7 +14,7 @@
 #include <TextUtils.h>
 #include <Finder.h>
 
-typedef enum { SEG_MEM, SEG_FILE, SEG_ZERO } SegKind;
+typedef enum { SEG_MEM, SEG_FILE, SEG_ZERO, SEG_VIDEO } SegKind;
 typedef struct { SegKind kind; short ref; long remaining; Handle mem; long memPos; } Seg;
 
 typedef struct {
@@ -368,6 +368,13 @@ static int FillBuf(Session *s)
     while (s->segIndex < s->segCount && s->bufLen < XFER_SIZE) {
         Seg *g = &s->segs[s->segIndex];
         long want = XFER_SIZE - s->bufLen;
+        if (g->kind == SEG_VIDEO) {
+            long n = VideoTake(s->buf + s->bufLen, want);
+            if (n == 0) break; /* nothing yet, more to come */
+            if (n < 0) s->segIndex++;
+            else s->bufLen += n;
+            continue;
+        }
         if (want > g->remaining) want = g->remaining;
         if (want > 0) {
             if (g->kind == SEG_FILE) {
@@ -395,6 +402,7 @@ static void PumpSend(Session *s)
     int rounds = 0;
     while (rounds++ < 8) {
         if (s->bufPos >= s->bufLen && !FillBuf(s)) {
+            if (s->segIndex < s->segCount) return; /* a recording that goes on */
             OTSndOrderlyDisconnect(s->dataEp);
             s->dataClosing = 1;
             s->dataCloseTick = TickCount();
@@ -724,6 +732,17 @@ fail:
     Replyf(s, "550 %s", FsErr(err));
 }
 
+/* SITE VIDEO STREAM: the recording as a download that ends with it */
+static void CmdVideoStream(Session *s)
+{
+    if (!VideoReady()) { Reply(s, "550 no recording"); return; }
+    if (!NeedData(s)) return;
+    s->segs[0] = (Seg){SEG_VIDEO, 0, 1, NULL, 0};
+    s->segCount = 1;
+    s->segIndex = 0;
+    StartSend(s, "recording");
+}
+
 static int IsTextName(ConstStr255Param name)
 {
     static const char *ext[] = {".txt", ".log", ".cfg", ".ini", ".c", ".h", ".csv", ".md", ".r", NULL};
@@ -971,7 +990,10 @@ static void Command(Session *s, char *line)
         sprintf(line2, "211 MacDbgAgent %s, %d session(s), transfer %s", AGENT_VERSION, NetSessionCount(),
                 s->xfer ? "active" : "idle");
         Reply(s, line2);
+    } else if (!strcmp(verb, "SITE") && !strcasecmp(arg, "VIDEO STREAM")) {
+        CmdVideoStream(s);
     } else if (!strcmp(verb, "SITE")) {
+        if (!strncasecmp(arg, "VIDEO START", 11)) VideoByUser(s->isUser);
         SiteCommand(arg, s->cwd, ReplyFnAdapter, s, &s->fork);
     } else if (!strcmp(verb, "HELP")) {
         Reply(s, "214 Standard FTP plus SITE commands; try SITE HELP");

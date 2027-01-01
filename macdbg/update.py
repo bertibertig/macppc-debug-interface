@@ -45,7 +45,7 @@ NO_CHECKOUT = ("no macdbg checkout at " + REPO + " (installed as a copy: reinsta
 def agent_sources() -> list[str]:
     files = [os.path.join(REPO, "agent", "CMakeLists.txt"), os.path.join(REPO, "agent", "MacDbgAgent.r")]
     files += glob.glob(os.path.join(REPO, "agent", "src", "*.[ch]"))
-    files.append(os.path.join(REPO, "client", "mdbshared.h"))
+    files += [os.path.join(REPO, "client", name) for name in ("mdbshared.h", "mdbrec.h", "mdbrec.c")]
     return sorted(f for f in files if os.path.isfile(f))
 
 

@@ -891,6 +891,7 @@ static const char *kHelp[] = {
     "DBG STATE|LOG|CP|MEM|VARS|GET|SET|CMD|RESULT|PROF|CLEAR  debug area of apps using the client lib",
     "BUTTON DOWN|UP  hold/release the mouse button (drags)",
     "REC START|STOP|DUMP [from]  record mouse/button/keys at 100 Hz",
+    "VIDEO START [..]|STOP|STATE|STREAM|FREE  record screen and sound (docs/PROTOCOL.md)",
     "PREF key value  change a setting (MacDbgAgent Prefs)",
     "AUTOSTART [ON [path]|OFF|NOW]  launch the project app when the Mac boots",
     "TIME [SET YYYY-MM-DD HH:MM:SS]  read/set the clock (local time, 1904-2040, no control panel limit)",
@@ -1191,6 +1192,8 @@ void SiteCommand(const char *args, const char *cwd, ReplyFn reply, void *ctx, in
         reply(ctx, "200 OK");
     } else if (!strcmp(verb, "DBG") || !strcmp(verb, "REC")) {
         DbgCommand(verb, rest, reply, ctx);
+    } else if (!strcmp(verb, "VIDEO")) {
+        VideoCommand(rest, reply, ctx);
     } else if (!strcmp(verb, "AUTOSTART")) {
         /* AUTOSTART [ON [path]|OFF|NOW]: launch an app when the Mac boots
            (path default: project_dir/project_app) */

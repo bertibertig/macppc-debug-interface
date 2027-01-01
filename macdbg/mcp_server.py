@@ -160,7 +160,7 @@ class Server:
             if not update.RESTART_PENDING:
                 continue
             with self.lock:
-                if not (self.active or jobs.unfinished() or ops_test._VIDEO or ftpd.BACKGROUND.server):
+                if not (self.active or jobs.unfinished() or ftpd.BACKGROUND.server):
                     self.out.flush()
                     os.environ["MACDBG_MCP_RESTARTED"] = update.loaded_head() or "1"
                     os.execv(sys.executable, [sys.executable, "-m", "macdbg", "mcp"])

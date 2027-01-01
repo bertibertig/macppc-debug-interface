@@ -1,5 +1,5 @@
 """Test scenarios, screenshot comparison, save/restore of game state,
-multi-Mac matrix runs, video capture and power cycling.
+multi-Mac matrix runs and power cycling.
 Registered into ops.OPS on import."""
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ import os
 import posixpath
 import re
 import shlex
-import signal
 import subprocess
 import threading
 import time
@@ -19,6 +18,7 @@ import urllib.request
 
 from . import access, config, image, jobs, runs, update, wol
 from . import ops_debug as dbg
+from . import ops_video
 from .ops import REQUIRED, TARGET, OpError, Param, _has, _target, agent, op
 from .ops_projects import (PROJECT, _auto_update, _collect_logs, _project, _rpath, crash_info,
                            launch_project)
@@ -263,65 +263,6 @@ def op_state_list(project=None):
 
 
 # ----------------------------------------------------------------------------------
-# video capture (capture card / webcam via ffmpeg)
-# ----------------------------------------------------------------------------------
-
-_VIDEO: dict[str, dict] = {}
-
-
-def video_start(t, local: str) -> dict:
-    cfg = t.get("video")
-    if not cfg:
-        raise OpError(f"target {t['id']} has no 'video' entry "
-                      "(e.g. {\"input\": [\"-f\", \"v4l2\", \"-i\", \"/dev/video0\"]})")
-    if not _which("ffmpeg"):
-        raise OpError("ffmpeg not installed")
-    if t["id"] in _VIDEO:
-        raise OpError(f"video already recording on {t['id']}")
-    os.makedirs(os.path.dirname(os.path.abspath(local)), exist_ok=True)
-    command = ["ffmpeg", "-loglevel", "error", "-y", *cfg["input"],
-               *cfg.get("output", ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
-                                   "-pix_fmt", "yuv420p"]), local]
-    proc = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    _VIDEO[t["id"]] = {"proc": proc, "file": local, "started": time.time()}
-    time.sleep(1.0)
-    if proc.poll() is not None:
-        _VIDEO.pop(t["id"])
-        raise OpError("ffmpeg ended: " + proc.stderr.read().decode(errors="replace")[-500:])
-    return {"recording": local}
-
-
-def video_stop(t) -> dict:
-    rec = _VIDEO.pop(t["id"], None)
-    if not rec:
-        return {"recording": None}
-    proc = rec["proc"]
-    try:
-        proc.stdin.write(b"q")  # ffmpeg finishes the file cleanly
-        proc.stdin.flush()
-        proc.wait(15)
-    except (OSError, subprocess.TimeoutExpired):
-        proc.send_signal(signal.SIGINT)
-        proc.wait(10)
-    return {"file": rec["file"], "seconds": round(time.time() - rec["started"], 1),
-            "bytes": os.path.getsize(rec["file"]) if os.path.exists(rec["file"]) else 0}
-
-
-@op("test", "Start recording the Mac's screen with ffmpeg (target entry 'video': ffmpeg input "
-    "args, e.g. a Cam Link on /dev/video0).", target=TARGET, local=Param(str, None, "output file"))
-def op_video_start(target=None, local=None):
-    t = dbg.dbg_target(target)
-    local = local or os.path.join(runs.project_dir(dbg._project_repo()), ".macdbg", "video",
-                                  f"{t['id']}-{time.strftime('%Y%m%d-%H%M%S')}.mp4")
-    return video_start(t, local)
-
-
-@op("test", "Stop the screen recording.", target=TARGET)
-def op_video_stop(target=None):
-    return video_stop(dbg.dbg_target(target))
-
-
-# ----------------------------------------------------------------------------------
 # power (smart plug / command) for frozen Macs
 # ----------------------------------------------------------------------------------
 
@@ -512,6 +453,13 @@ class Scenario:
             return run
         return {name: wrap(getattr(self, name)) for name in names}
 
+    def record_mode(self) -> str | None:
+        """Field video: "doc" or "bench"; true = doc, only with a capture card."""
+        wish = self.s.get("video")
+        if wish in ops_video.MODES:
+            return wish
+        return "doc" if wish and self.t.get("video") else None
+
     # -- whole scenario -------------------------------------------------------
     def run(self, binary) -> dict:
         s, t, p = self.s, self.t, self.p
@@ -520,8 +468,9 @@ class Scenario:
         if s.get("state"):
             self.say(f"restoring state {s['state']}")
             out["state"] = state_restore(t, p, s["state"])
-        if s.get("video") and t.get("video"):
-            out["video"] = video_start(t, os.path.join(self.folder, "video.mp4"))
+        recording = self.record_mode()
+        if recording:
+            out["video"] = ops_video.video_start(t, os.path.join(self.folder, "video.mp4"), recording)
         if s.get("profile"):
             dbg.site(t, "DBG PROF ON")
         st = dbg.safe_state(t)
@@ -568,8 +517,8 @@ class Scenario:
                     out["forced_quit"] = True
                 except (OSError, ftplib.Error, EOFError):
                     out["freeze"] = True
-        if s.get("video") and t.get("video"):
-            out["video"] = video_stop(t)
+        if recording:
+            out["video"] = ops_video.stop_quietly(t, self.progress, project=p["id"], scenario=s["name"])
         st = {"error": "frozen"} if out.get("freeze") else dbg.safe_state(t, probe=True)
         if "error" in st:
             out["freeze"] = True

@@ -10,6 +10,8 @@
      MDB_SetCommandHandler(OnCommand);  // host: macdbg dbg_cmd "goto 3"
      ... main loop: MDB_Poll();         // commands, memory samples, profiler
      MDB_Shutdown();                    // clean exit (also via atexit)
+     ... after each picture: MDB_Frame(buf, rowBytes, 640, 480, 16);
+     ... after mixing sound: MDB_Audio(pcm, frames, 22050, 2, 16);
 
    Profiling: compile the game (not this file) with
      -finstrument-functions -finstrument-functions-exclude-file-list=macdbg
@@ -46,6 +48,18 @@ int MDB_QuitRequested(void);
 
 /* Call once per frame / event loop pass. */
 void MDB_Poll(void);
+
+/* Recording (host: `macdbg video_start`). Both cost one comparison while
+   nobody records.
+   MDB_Frame: the finished picture, right after showing it. Hand over the
+   buffer in RAM it was drawn in (16-bit xRGB1555, 32-bit xRGB8888 or 8-bit
+   with the palette of the main screen), the pixels 4-byte aligned. NULL
+   instead of a buffer reads the main screen (3D cards that draw into video
+   memory): works, but reading video memory is slow.
+   MDB_Audio: the mixed sound just handed to the Sound Manager, big-endian
+   16-bit signed or 8-bit unsigned, interleaved. Allowed in a sound callback. */
+void MDB_Frame(const void *pixels, long rowBytes, int width, int height, int depth);
+void MDB_Audio(const void *pcm, long frames, long rate, int channels, int bits);
 
 #ifdef __cplusplus
 }

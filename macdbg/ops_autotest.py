@@ -105,9 +105,9 @@ def _read_text(a, remote) -> str | None:
 
 
 def _start_capture(t, path, seconds):
-    from . import ops_test
+    from . import ops_video
     if t.get("video"):
-        return ("macdbg", ops_test.video_start(t, path))
+        return ("macdbg", ops_video.video_start(t, path, source="capture"))
     device = os.environ.get("MACDBG_VIDEO_DEVICE", "/dev/video0")
     proc = subprocess.Popen(
         ["ffmpeg", "-loglevel", "error", "-y", "-f", "v4l2", "-framerate", "30",
@@ -117,10 +117,10 @@ def _start_capture(t, path, seconds):
 
 
 def _stop_capture(t, capture):
-    from . import ops_test
+    from . import ops_video
     kind, handle = capture
     if kind == "macdbg":
-        return ops_test.video_stop(t)
+        return ops_video.stop_quietly(t)
     try:
         handle.wait(timeout=30)
     except subprocess.TimeoutExpired:
@@ -185,7 +185,7 @@ def run_autotest(t, p, script, binary, *args, **kwargs) -> dict:
 
 
 def _run_autotest(t, p, script, binary, overrides=(), out_dir=None, max_wait=900.0,
-                  capture=0, sync=True, progress=None) -> dict:
+                  capture=0, sync=True, progress=None, record=None) -> dict:
     """One scripted run; returns the summary (also stored in a run record)."""
     say = progress or (lambda text: None)
     base = p.get("repo")
@@ -203,6 +203,8 @@ def _run_autotest(t, p, script, binary, overrides=(), out_dir=None, max_wait=900
         script_text = "".join(line.rstrip("\r\n") + "\n" for line in handle)
     outputs = list(dict.fromkeys([*p["logs"], log_name, *p.get("outputs", [])]))
 
+    from . import ops_video
+    record_mode, recording = record, False
     record = runs.new_run(t, "autotest", binary, base=base, project=p["id"], script=script_name,
                           overrides=[f"{k}={v}" for k, v in overrides])
     out_dir = os.path.abspath(out_dir or runs.artifact_dir(record["id"], base))
@@ -241,6 +243,9 @@ def _run_autotest(t, p, script, binary, overrides=(), out_dir=None, max_wait=900
             a.put(script_text.encode("latin-1"), _rpath(p, script_name))
         if capture:
             capture_handle = _start_capture(t, os.path.join(out_dir, "capture.mp4"), capture)
+        if record_mode:
+            ops_video.video_start(t, os.path.join(out_dir, "video.mp4"), record_mode)
+            recording = True
         _, psn = launch_project(t, p, binary, "agent", keep_logs=True)
         say(f"launched {p['app']} (psn {psn})")
         runs.update(record["id"], base, psn=psn)
@@ -281,6 +286,8 @@ def _run_autotest(t, p, script, binary, overrides=(), out_dir=None, max_wait=900
     finally:
         if capture_handle:
             summary["capture"] = _stop_capture(t, capture_handle)
+        if recording:
+            summary["video"] = ops_video.stop_quietly(t, say, project=p["id"], run=record["id"], script=script_name)
         try:
             with agent(t) as a:
                 a.root = ""
@@ -308,7 +315,7 @@ def _run_autotest(t, p, script, binary, overrides=(), out_dir=None, max_wait=900
     artifacts = [os.path.join(out_dir, n.replace("/", "_")) for n in summary.get("fetched", {})]
     runs.update(record["id"], base, result="pass" if summary["ok"] else "fail",
                 autotest=summary["result"], end=summary.get("end"), seconds=summary.get("seconds"),
-                ended=time.strftime("%Y-%m-%dT%H:%M:%S"), crash=summary.get("crash"),
+                ended=time.strftime("%Y-%m-%dT%H:%M:%S"), crash=summary.get("crash"), video=summary.get("video"),
                 artifacts=artifacts + summary.get("shots", []))
     return summary
 
@@ -325,10 +332,12 @@ def _run_autotest(t, p, script, binary, overrides=(), out_dir=None, max_wait=900
     target=Param(str, None, "override the project's target"),
     max_wait=Param(float, 900.0, "seconds the app may run before it counts as hung"),
     capture=Param(int, 0, "record the screen in parallel for N seconds (target 'video' or /dev/video0)"),
+    record=Param(str, None, "record the run into video.mp4: doc (up to 30 pictures/s + sound) or bench (few "
+                 "pictures, at most 0.5 percent of the time)", ["doc", "bench"]),
     sync=Param(bool, True, "upload the project's `sync` files whose size differs"),
     wait=Param(float, 0.0, "seconds to block for the job"))
 def op_project_autotest(project=None, script="", overrides=None, out=None, binary=None, target=None,
-                        max_wait=900.0, capture=0, sync=True, wait=0.0):
+                        max_wait=900.0, capture=0, record=None, sync=True, wait=0.0):
     p = _project(project)
     t = _target(target or p["target"])
     if not _has(t, "agent"):
@@ -341,7 +350,7 @@ def op_project_autotest(project=None, script="", overrides=None, out=None, binar
         raise OpError(f"script not found: {script}")
     note = _auto_update(t)  # before the job: the job itself would block it
     job = jobs.start("project_autotest", t["id"], run_autotest, t, p, script, binary,
-                     parse_overrides(overrides), out, max_wait, capture, sync)
+                     parse_overrides(overrides), out, max_wait, capture, sync, record=record)
     if wait:
         jobs.wait(job.id, wait)
     return {"agent_update": note, "job": job.as_dict()}

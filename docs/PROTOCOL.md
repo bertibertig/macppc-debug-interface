@@ -63,6 +63,7 @@ ABOR STAT HELP SITE`. Kein aktiver Modus (`PORT` → 502).
 | `SITE TIME [SET YYYY-MM-DD HH:MM:SS]` | `YYYY-MM-DD HH:MM:SS secs=N` — Uhr lesen/stellen (Ortszeit, 1904–2040, `SetDateTime`; umgeht die Jahresgrenze des Kontrollfelds) |
 | `SITE DBG …` | Debug-Bereich, siehe unten |
 | `SITE REC START\|STOP\|DUMP [ab]` | Eingaben aufnehmen, siehe unten |
+| `SITE VIDEO …` | Bildschirm und Ton aufnehmen, siehe unten |
 | `SITE VERSION` | `MacDbgAgent <version> build <id> PPC OpenTransport` (`id` = Hash der Agent-Quellen) |
 | `SITE ACCESS` | (ab 0.4.0) wer den Mac benutzt: `id=` (diese Agent-Einstellungen), `user=` 0/1 (Häkchen), `rev=` (gezeigte Liste), `cancelled=` je am Mac abgebrochener Reservierung. Geht auch bei gesetztem Häkchen; steht nicht im Protokoll |
 | `SITE ACCESS USER` | diese Verbindung ist die des Benutzers: das Häkchen gilt für sie nicht |
@@ -126,6 +127,40 @@ und `KeyMap` ab und liest zusätzlich keyDown-Events aus der Event-Queue
 `tick type code h v` (type 1 move, 2 down, 3 up, 4 keydown, 5 keyup); der
 Host macht daraus ein Skript (`click`, `key`, `keydown`/`keyup` …). Die
 Aufnahme sieht nur echte Eingaben, nicht die synthetischen der SITE-Befehle.
+
+### Aufnahme (`SITE VIDEO`, nach 0.4.1)
+
+| Befehl | Wirkung |
+|---|---|
+| `VIDEO START [mode=doc\|bench] [fps100=N] [budget=N] [step=N] [mem=KB] [audio=0\|1]` | Aufnahme beginnen: Bilder je 100 s, Zeitanteil in Promille, jedes `step`-te Pixel (0 = automatisch), Ringgröße |
+| `VIDEO STOP` / `STATE` | beenden / Stand: `on= mode= elapsed_ms= frames= same= dropped= full= cost_us= worst_us= pending= bytes= hook= audio_frames= audio_lost=` |
+| `VIDEO STREAM` | nach `PASV`: die Aufnahme als Download, der mit ihr endet (im Modus `bench` erst nach `STOP` abrufen) |
+| `VIDEO FREE` | Speicher freigeben |
+
+Der Agent veröffentlicht einen kleinen Block als Gestalt `'MDrc'`
+(`client/mdbrec.h`), getrennt vom Debug-Bereich, damit ältere Apps
+weiterlaufen. Ring und Vergleichsbild liegen im temporären Speicher, der
+Tonring im System-Heap (Schreiben im Sound-Callback). Ruft eine App
+`MDB_Frame` auf, überlässt der Agent ihr die Bilder; sonst liest er den
+Hauptbildschirm in Scheiben von höchstens 8 ms (`bench`: 2 ms). Eine
+`doc`-Aufnahme, die 30 s niemand abholt, und eine `bench`-Aufnahme nach einer
+Stunde enden von selbst.
+
+Der Strom besteht aus Datensätzen, Big Endian, Länge immer ein Vielfaches von 32:
+
+| Offset | Feld |
+|---|---|
+| 0 | `'MDRF'` |
+| 4 | Typ: `V` Bild, `A` Ton, `P` Füllung, `E` Ende |
+| 5 | 1 = vollständiges Bild |
+| 8 | u32 Gesamtlänge, u32 Nutzlänge |
+| 16 | u64 Mikrosekunden seit dem Start |
+| 24 | `V`: u16 Breite, u16 Höhe, u16 `step`, u16 Kosten in 10 µs; `A`: u32 Rate, u16 Kanäle, u16 Bits; `E`: u32 Bilder, u32 ausgelassen |
+| 32 | Nutzdaten |
+
+Bild: je Zeile eine Maske aus u32 (1 Bit je 16-Pixel-Block, höchstes Bit
+zuerst), dann die geänderten Blöcke zu 32 Byte (xRRRRRGGGGGBBBBB). Ton: PCM
+wie übergeben (16 Bit mit Vorzeichen, 8 Bit ohne). `macdbg/video.py` macht daraus MP4.
 
 ### MDSH-Bildformat (SITE SHOT)
 

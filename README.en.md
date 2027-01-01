@@ -352,7 +352,7 @@ state.
 
 The MCP servers of running sessions keep themselves current, too: every 30 s
 they look whether the checkout has new committed code (uncommitted work does
-not count), and then restart as soon as no call, no job, no video recording
+not count), and then restart as soon as no call, no job
 and no FTP server of their own runs and every job's result has been fetched
 (at most 30 min after its end). Below the next answer the session reads what is new and
 which instructions apply now. `auto_update --state off` turns this off, too.
@@ -391,7 +391,7 @@ macdbg state_save --name level3; macdbg state_restore --name level3   # save gam
 macdbg project_test                  # all scenarios in <repo>/macdbg-scenarios/*.json
 macdbg project_matrix                # the same on several Macs in parallel (project field matrix)
 macdbg project_autotest --script tests/autotest/smoke.txt   # the ports' in-app autotest (see below)
-macdbg video_start / video_stop      # recording via ffmpeg (target field video, e.g. a capture card)
+macdbg video_start / video_stop      # record screen and sound (see below)
 macdbg power --action cycle --confirm YES   # smart plug (shelly/tasmota) or command
 macdbg wake                          # Wake-on-LAN from sleep (target field wol)
 ```
@@ -434,7 +434,7 @@ Reference images live in `macdbg-scenarios/ref/` (created on the first
 run, `--update-refs` renews them). If the Mac freezes (the agent stops
 answering), this is detected and, with `auto_power_cycle` (project) or
 `power.auto` (target), the power is switched off and on; the run waits
-until the agent is back.
+until the agent is back. `"video": "doc"` or `"bench"` records the run (`true` only with a capture card).
 
 **The ports' in-app autotest (since 0.3.2):** the ports (JA2, Mana, S4,
 Thief, RA2 PPC) carry their own script runner (`options.cfg`:
@@ -536,6 +536,62 @@ host clock at every start; real Macs keep the time.
 occupies port 1984: `macdbg site --command "PREF launchappl_takeover 1"`
 makes the agent quit it.
 
+### Recording screen and sound
+
+```bash
+macdbg video_start --mode doc        # docs/playtest: up to 30 pictures/s with sound
+macdbg video_start --mode bench      # benchmark: 2 pictures/s, at most 0.5 % of the time
+macdbg video_stop                    # MP4 in <project>/.macdbg/video/, measurements beside it (.json)
+macdbg project_run --record doc      # record a whole run; also project_autotest --record bench,
+                                     # project_playtest --launch true --record true (ends with video_stop)
+macdbg video_list
+macdbg video_import --use chat                                        # at most 10 MB + contact sheet
+macdbg video_import --use milestone --milestone M7 --title "First fight" --start 12 --end 40
+macdbg video_import --use chat --source ~/phone.mp4                   # other videos too
+```
+
+| | `doc` | `bench` |
+|---|---|---|
+| For | docs, playtests, showing bugs | seeing what ran during a measurement |
+| Pictures/s (at most) | 30 | 2 |
+| Sound | yes | no |
+| Time for taking pictures (at most) | 30 % | 0.5 % |
+| Network while recording | yes | no, everything stays in RAM until `video_stop` (up to 16 MB) |
+
+After every picture the recorder pauses until its share of the time is below
+the limit again: on a slow Mac the picture rate drops, not the game below the
+limit. `load_percent` in the result is the measured share for taking the
+pictures; sending them in `doc` mode comes on top. Still take the numbers of a
+benchmark series without a recording or with a capture card: in `bench` mode,
+too, a picture delays the frame it is taken in (`worst_ms`).
+
+**Where the pictures come from** (`--source auto|capture|agent`):
+
+1. **Capture card on the host** (target field `video`, preferred): costs the Mac nothing,
+   the best choice for benchmarks. Sound through the field `audio`:
+   `"video": {"input": ["-f","v4l2","-i","/dev/video0"], "audio": ["-f","pulse","-i","<source>"]}`.
+2. **The port itself** (client library): hands over its finished picture from RAM and its sound.
+   The only way to smooth recordings with sound in software.
+   ```c
+   MDB_Frame(buffer, rowBytes, 640, 480, 16);   // right after showing it
+   MDB_Audio(pcm, frames, 22050, 2, 16);        // what went to the Sound Manager, also in the callback
+   ```
+   While nobody records, each costs one comparison.
+3. **The agent reads the screen**: works with every game unchanged, but without sound and
+   slowly, because reading video memory is expensive on these Macs and the agent only runs
+   when the game calls `WaitNextEvent`. Sound then takes a cable from the headphone jack
+   to the host (target field `audio` as above, directly in the target).
+
+Pictures wider than 400 pixels are halved (`--scale 1`: full resolution, 4× the data).
+Only changed 16-pixel blocks are sent. If the Mac freezes, `doc` mode keeps
+everything up to then. When the user ticks "I am using this Mac", the recording of a session ends;
+one they started themselves in a terminal goes on.
+
+**Import:** `--use chat` puts a contact sheet of 12 pictures beside the MP4, which Claude sees
+directly (Claude cannot play videos). `--use milestone` writes to
+`<repo>/docs/media/<milestone>/`, adds the video to `docs/media/README.md`
+and returns the Markdown line for the milestone doc; nothing is committed.
+
 ## CLI
 
 ```bash
@@ -583,6 +639,14 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU with the agent (ports 12121, 21
 ```bash
 python3 -m unittest discover tests
 ```
+
+Recording (2027-01-01, branch `feature/screen-recording`, QEMU only):
+test app at 640×480: 29.8 pictures/s with sound (440 Hz exactly) in `doc`
+mode, 2.0 in `bench` mode (0.2 % of the time); every pixel moving 28
+pictures/s; change of the picture size, 32 bit, full memory, crash of the app
+and power loss while recording. Not checked: real Macs (QEMU says nothing
+about their speed), a capture card with a real device (only ffmpeg's test
+picture), sound by cable, the tick ending a recording, 8-bit screens.
 
 Status 0.4.1 (2026-12-31, not released yet): 108 host unit tests, one of
 them red (`test_result_of_a_job_is_not_lost`, as before; it passes alone, in

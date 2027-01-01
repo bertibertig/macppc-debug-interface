@@ -404,7 +404,10 @@ static void KeepAwakeIdle(void)
 
 static long SleepTicks(void)
 {
-    if (gTransferring || SiteBusy() || LaunchBusy() == 1 || DbgBusy()) return 0;
+    long video = VideoSleep();
+    if (SiteBusy() || LaunchBusy() == 1 || DbgBusy()) return 0;
+    if (video >= 0) return video; /* a recording's stream is a transfer too, but one that mostly waits */
+    if (gTransferring) return 0;
     if (TickCount() < gQuietUntil) return 120;
     if (NetSessionCount()) return 3;
     return gPrefs.idleSleep > 0 ? gPrefs.idleSleep : 30;
@@ -525,6 +528,7 @@ int main(void)
         autostartAt = TickCount() + (unsigned long)gPrefs.autostartDelay * 60;
         LogLine("autostart of %s in %ld s", AutostartPath(), gPrefs.autostartDelay);
     }
+    VideoInit();
     if (NetInit() != noErr) LogLine("network unavailable: check TCP/IP control panel, then restart the agent");
 
     while (!gQuit) {
@@ -534,6 +538,7 @@ int main(void)
         LaunchIdle();
         SiteIdle();
         DbgIdle();
+        VideoIdle();
         AccessIdle();
         IndexingIdle();
         KeepAwakeIdle();
@@ -559,6 +564,7 @@ int main(void)
     SleepGuardSet(0);
     SiteShutdown();
     DbgShutdown();
+    VideoShutdown();
     LaunchShutdown();
     NetShutdown();
     if (gQuitAlone) IndexingRestore(); /* last: may let an updated agent start */

@@ -1,11 +1,13 @@
 /* macdbg client library - see macdbg.h. Must not be compiled with
    -finstrument-functions itself (every function is marked anyway). */
 #include "macdbg.h"
+#include "mdbrec.h"
 #include <Gestalt.h>
 #include <Memory.h>
 #include <Processes.h>
 #include <Timer.h>
 #include <Events.h>
+#include <Quickdraw.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +16,7 @@
 #define NOINST __attribute__((no_instrument_function))
 
 static MdbShared *g;
+static MdrShared *gRec;
 static MDB_CommandFn gHandler;
 static int gQuit;
 static unsigned long gNextMem;
@@ -169,6 +172,11 @@ NOINST void MDB_Shutdown(void)
 NOINST int MDB_Init(const char *appName)
 {
     long value = 0;
+    if (Gestalt(MDR_GESTALT, &value) == noErr && value) {
+        MdrShared *r = (MdrShared *)value;
+        if (r->magic == MDR_MAGIC && r->version == MDR_VERSION && r->headerSize == sizeof(MdrShared)) gRec = r;
+    }
+    value = 0;
     if (Gestalt(MDB_GESTALT, &value) != noErr || !value) return 0;
     MdbShared *s = (MdbShared *)value;
     if (s->magic != MDB_MAGIC || s->version != MDB_VERSION || s->headerSize != sizeof(MdbShared)) return 0;
@@ -198,6 +206,52 @@ NOINST int MDB_Init(const char *appName)
     MDB_Log("attached %s (macdbg client)", g->appName);
     SampleMemory();
     return 1;
+}
+
+/* ----------------------------------------------------------------- recording */
+
+NOINST void MDB_Frame(const void *pixels, long rowBytes, int width, int height, int depth)
+{
+    MdrShared *r = gRec;
+    if (!r || !r->on) return;
+    unsigned long now = TickCount();
+    if (now - r->agentTick > MDR_STALE_TICKS) return;
+    if (now - r->hookTick > 60) r->pic = NULL; /* the agent may have been in the middle of one */
+    r->hookTick = now;
+    if (!MdrDue(r)) return;
+    MdrFlushAudio(r);
+    if (!pixels) {
+        Rect b = (**(**GetMainDevice()).gdPMap).bounds;
+        width = b.right - b.left;
+        height = b.bottom - b.top;
+    }
+    if (MdrBegin(r, width, height)) MdrRows(r, pixels, rowBytes, depth, 0);
+}
+
+NOINST static void ToAudio(MdrShared *r, unsigned long at, const void *from, unsigned long n)
+{
+    unsigned long pos = at % r->audioSize, first = r->audioSize - pos;
+    if (first > n) first = n;
+    memcpy(r->audio + pos, from, first);
+    memcpy(r->audio, (const char *)from + first, n - first);
+}
+
+NOINST void MDB_Audio(const void *pcm, long frames, long rate, int channels, int bits)
+{
+    MdrShared *r = gRec;
+    unsigned long h[4], bytes, need;
+    if (!r || !r->on || !r->audio || frames <= 0) return;
+    bytes = (unsigned long)frames * channels * (bits / 8);
+    need = sizeof h + ((bytes + 15) & ~15UL);
+    if (need > r->audioSize - (r->audioHead - r->audioTail)) { r->audioLost += bytes; return; }
+    h[0] = (unsigned long)(MdrMicros() - r->start);
+    h[1] = bytes;
+    h[2] = rate;
+    h[3] = ((unsigned long)channels << 16) | bits;
+    ToAudio(r, r->audioHead, h, sizeof h);
+    ToAudio(r, r->audioHead + sizeof h, pcm, bytes);
+    r->audioFrames += frames;
+    r->audioHead += need; /* last: the reader sees whole chunks only */
 }
 
 /* ------------------------------------------------------------------ profiler */

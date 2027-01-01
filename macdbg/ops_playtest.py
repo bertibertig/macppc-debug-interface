@@ -456,7 +456,7 @@ def peek(project=None, target=None, binary=None) -> dict:
 
 def playtest_deploy(t, p, binary, build=True, data=True, launch=False, dry_run=False,
                     force=False, full=False, desktop_alias=False, alias_name=None,
-                    progress=None) -> dict:
+                    record=False, progress=None) -> dict:
     """data=True copies the game data unless Playtest-Data.txt on the Mac says
     it is unchanged since the last copy (then only the app); full=True
     compares every data file anyway."""
@@ -549,6 +549,9 @@ def playtest_deploy(t, p, binary, build=True, data=True, launch=False, dry_run=F
                 out["alias_error"] = str(exc)
                 say(f"desktop alias failed: {exc} (agent without SITE ALIAS? agent_update)")
         if launch and not dry_run:
+            if record:
+                from . import ops_video
+                out["video"] = ops_video.video_start(t, ops_video.default_file(t, p.get("repo")))
             out["psn"] = a.site(f"LAUNCH {app}").split()[-1]
             say(f"launched {app} (psn {out['psn']})")
     out["dry_run"] = dry_run
@@ -656,6 +659,7 @@ def op_playtest_check(project=None, binary=None, mac=False, target=None):
                  "playtest_dirs)"),
     build=Param(bool, True, "compile first"), data=Param(bool, True, "copy the game data"),
     launch=Param(bool, False, "start the copy afterwards"),
+    record=Param(bool, False, "with launch: record screen and sound (doc mode) until video_stop"),
     desktop_alias=Param(bool, False, "put a Finder alias of the app on the Mac's desktop (an alias "
                         "of that name is replaced)"),
     alias_name=Param(str, None, "name of the desktop alias (default: the project's name, 31 "
@@ -669,7 +673,9 @@ def op_playtest_check(project=None, binary=None, mac=False, target=None):
     wait=Param(float, 0.0, "seconds to block for the job"))
 def op_project_playtest(project=None, target=None, build=True, data=True, launch=False,
                         full=False, binary=None, dry_run=False, game_dir=None, force=False,
-                        wait=0.0, folder=None, desktop_alias=False, alias_name=None):
+                        wait=0.0, folder=None, desktop_alias=False, alias_name=None, record=False):
+    if record and not launch:
+        raise OpError("record needs launch=true (or start it yourself with video_start)")
     p = _project(project, need_mac_dir=False)
     if game_dir:
         p = set_game_dir(p, game_dir)
@@ -690,7 +696,7 @@ def op_project_playtest(project=None, target=None, build=True, data=True, launch
     note = _auto_update(t)  # before the job: the job itself would block it
     job = jobs.start("project_playtest", t["id"], playtest_deploy, t, p, binary, build, data,
                      launch, dry_run, force, full, desktop_alias=desktop_alias,
-                     alias_name=alias_name)
+                     alias_name=alias_name, record=record)
     if wait:
         jobs.wait(job.id, wait)
     out = {"agent_update": note, "target": t["id"], "folder": playtest_dir(p, t), "job": job.as_dict()}

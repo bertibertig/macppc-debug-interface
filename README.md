@@ -360,9 +360,8 @@ ihn aus und startet den MCP-Server auf dem neuen Code neu.
 
 Auch die MCP-Server laufender Sessions halten sich selbst aktuell: Alle 30 s
 sehen sie nach, ob im Checkout neuer Code committet ist (nicht committete
-Arbeit zählt nicht), und starten sich dann neu, sobald kein Aufruf, kein Job,
-keine Videoaufnahme und kein eigener FTP-Server läuft und jedes Job-Ergebnis
-abgeholt ist (höchstens 30 min nach dessen Ende). Unter der nächsten Antwort
+Arbeit zählt nicht), und starten sich dann neu, sobald kein Aufruf, kein Job
+und kein eigener FTP-Server läuft und jedes Job-Ergebnis abgeholt ist (höchstens 30 min nach dessen Ende). Unter der nächsten Antwort
 steht für die Session, was neu ist und welche Anweisungen jetzt gelten.
 `auto_update --state off` schaltet auch das ab.
 
@@ -400,7 +399,7 @@ macdbg state_save --name level3; macdbg state_restore --name level3   # Spielst�
 macdbg project_test                  # alle Szenarien in <repo>/macdbg-scenarios/*.json
 macdbg project_matrix                # dasselbe auf mehreren Macs parallel (Projektfeld matrix)
 macdbg project_autotest --script tests/autotest/smoke.txt   # In-App-Autotest der Ports (siehe unten)
-macdbg video_start / video_stop      # Mitschnitt per ffmpeg (Zielfeld video, z. B. Capture-Karte)
+macdbg video_start / video_stop      # Bildschirm und Ton aufnehmen (siehe unten)
 macdbg power --action cycle --confirm YES   # Steckdose (shelly/tasmota) oder Befehl
 macdbg wake                          # Wake-on-LAN aus dem Ruhezustand (Zielfeld wol)
 ```
@@ -443,7 +442,7 @@ Referenzbilder liegen in `macdbg-scenarios/ref/` (beim ersten Lauf angelegt,
 `--update-refs` erneuert sie). Friert der Mac ein (Agent antwortet nicht
 mehr), wird das erkannt und mit `auto_power_cycle` (Projekt) bzw.
 `power.auto` (Ziel) der Strom aus- und eingeschaltet; der Lauf wartet, bis
-der Agent wieder da ist.
+der Agent wieder da ist. `"video": "doc"` oder `"bench"` nimmt den Lauf auf (`true` nur mit Capture-Karte).
 
 **In-App-Autotest der Ports (seit 0.3.2):** Die Ports (JA2, Mana, S4,
 Thief, RA2 PPC) haben einen eigenen Skript-Runner (`options.cfg`:
@@ -546,6 +545,62 @@ QEMU übernimmt bei jedem Start die Host-Uhr, echte Macs behalten die Zeit.
 belegt Port 1984: `macdbg site --command "PREF launchappl_takeover 1"`
 lässt den Agent ihn beenden.
 
+### Bildschirm und Ton aufnehmen
+
+```bash
+macdbg video_start --mode doc        # Doku/Playtest: bis 30 Bilder/s mit Ton
+macdbg video_start --mode bench      # Benchmark: 2 Bilder/s, höchstens 0,5 % der Zeit
+macdbg video_stop                    # MP4 in <Projekt>/.macdbg/video/, mit Messwerten daneben (.json)
+macdbg project_run --record doc      # ganzen Lauf aufnehmen; auch project_autotest --record bench,
+                                     # project_playtest --launch true --record true (endet mit video_stop)
+macdbg video_list
+macdbg video_import --use chat                                        # höchstens 10 MB + Übersichtsbild
+macdbg video_import --use milestone --milestone M7 --title "Erster Kampf" --start 12 --end 40
+macdbg video_import --use chat --source ~/handy.mp4                   # auch fremde Videos
+```
+
+| | `doc` | `bench` |
+|---|---|---|
+| Wofür | Doku, Playtest, Fehler zeigen | sehen, was während einer Messung lief |
+| Bilder/s (höchstens) | 30 | 2 |
+| Ton | ja | nein |
+| Zeit fürs Bildholen (höchstens) | 30 % | 0,5 % |
+| Netzwerk während der Aufnahme | ja | nein, alles bleibt bis `video_stop` im RAM (bis 16 MB) |
+
+Nach jedem Bild pausiert der Rekorder, bis sein Zeitanteil wieder unter der
+Grenze liegt: Auf einem langsamen Mac sinkt die Bildrate, nicht das Spiel
+unter die Grenze. `load_percent` im Ergebnis ist der gemessene Anteil fürs
+Bildholen; das Senden im Modus `doc` kommt dazu. Zahlen für eine Messreihe
+trotzdem ohne Aufnahme oder mit Capture-Karte nehmen: Auch im Modus `bench`
+verzögert das einzelne Bild den Frame, in dem es entsteht (`worst_ms`).
+
+**Woher die Bilder kommen** (`--source auto|capture|agent`):
+
+1. **Capture-Karte am Host** (Zielfeld `video`, wird bevorzugt): kostet den Mac nichts,
+   für Benchmarks die beste Wahl. Ton über das Feld `audio`:
+   `"video": {"input": ["-f","v4l2","-i","/dev/video0"], "audio": ["-f","pulse","-i","<Quelle>"]}`.
+2. **Der Port selbst** (Client-Bibliothek): gibt sein fertiges Bild aus dem RAM und seinen Ton ab.
+   Nur so sind per Software flüssige Aufnahmen mit Ton möglich.
+   ```c
+   MDB_Frame(buffer, rowBytes, 640, 480, 16);   // direkt nach dem Anzeigen
+   MDB_Audio(pcm, frames, 22050, 2, 16);        // was an den Sound Manager ging, auch im Callback
+   ```
+   Ohne laufende Aufnahme kostet beides einen Vergleich.
+3. **Der Agent liest den Bildschirm**: geht mit jedem Spiel ohne Änderung, aber ohne Ton und
+   langsam, denn Lesen aus dem Grafikspeicher ist auf diesen Macs teuer, und der Agent kommt nur dran,
+   wenn das Spiel `WaitNextEvent` aufruft. Ton geht hier über ein Kabel vom Kopfhörerausgang
+   zum Host (Zielfeld `audio` wie oben, direkt am Ziel).
+
+Bilder über 400 Pixel Breite werden halbiert (`--scale 1`: volle Auflösung, 4× so viele Daten).
+Gesendet werden nur geänderte 16-Pixel-Blöcke. Friert der Mac ein, bleibt im Modus `doc`
+alles bis dahin erhalten. Setzt der Benutzer das Häkchen „I am using this Mac“, endet die Aufnahme einer Session;
+eine, die er selbst im Terminal gestartet hat, läuft weiter.
+
+**Import:** `--use chat` legt neben das MP4 ein Übersichtsbild mit 12 Bildern, das Claude direkt
+sieht (Videos kann Claude nicht abspielen). `--use milestone` schreibt nach
+`<Repo>/docs/media/<Meilenstein>/`, trägt das Video in `docs/media/README.md` ein
+und liefert die Markdown-Zeile für die Meilenstein-Doku; committet wird nichts.
+
 ## CLI
 
 ```bash
@@ -593,6 +648,14 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU mit Agent (Ports 12121, 2122-21
 ```bash
 python3 -m unittest discover tests
 ```
+
+Aufnahme (2027-01-01, Branch `feature/screen-recording`, nur QEMU):
+Test-App mit 640×480: 29,8 Bilder/s mit Ton (440 Hz exakt) im Modus `doc`,
+2,0 im Modus `bench` (0,2 % der Zeit); alle Pixel bewegt 28 Bilder/s;
+Wechsel der Bildgröße, 32 Bit, voller Speicher, Absturz der App und
+Stromausfall während der Aufnahme. Nicht geprüft: echte Macs (QEMU sagt
+nichts über deren Tempo), Capture-Karte mit echtem Gerät (nur ffmpeg-Testbild),
+Ton über Kabel, Ende der Aufnahme durch das Häkchen, 8-Bit-Bildschirme.
 
 Stand 0.4.1 (2026-12-31, noch nicht veröffentlicht): 108 Host-Unit-Tests,
 davon einer rot (`test_result_of_a_job_is_not_lost`, schon vorher; einzeln
