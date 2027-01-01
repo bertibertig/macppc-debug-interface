@@ -574,6 +574,19 @@ Bildholen; das Senden im Modus `doc` kommt dazu. Zahlen für eine Messreihe
 trotzdem ohne Aufnahme oder mit Capture-Karte nehmen: Auch im Modus `bench`
 verzögert das einzelne Bild den Frame, in dem es entsteht (`worst_ms`).
 
+**Gemessen auf dem iMac G3 400 MHz** (2027-01-01, Bildschirm 800×600 in Millionen Farben,
+`tests/macapp` mit `show`; fps des Spiels, in Klammern aufgenommene Bilder/s):
+
+| Spielbild | ohne | `bench` | `doc` |
+|---|---|---|---|
+| 640×480, ein Balken bewegt sich | 39,7–40,0 | 39,7 (1,4) | 34,4 (29,4) |
+| 640×480, jedes Pixel ändert sich | 40,5 | 40,3 (1,0) | 24,5 (16,2) |
+| 320×240, jedes Pixel ändert sich | 166,5 | 165,7 (1,6) | 98,8 (25,2) |
+| 640×480, ohne `MDB_Frame` | 39,8 | 39,5 (0,1) | 33,1 (1,6) |
+
+Im Modus `doc` begrenzt bei viel Bewegung das Senden (rund 2,5 MB/s), nicht das Bildholen (3–7 ms);
+einzelne Bilder dauern dann bis 145 ms. Ohne `MDB_Frame` kostet ein Bild rund 100 ms, in Scheiben verteilt.
+
 **Woher die Bilder kommen** (`--source auto|capture|agent`):
 
 1. **Capture-Karte am Host** (Zielfeld `video`, wird bevorzugt): kostet den Mac nichts,
@@ -649,12 +662,12 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU mit Agent (Ports 12121, 2122-21
 python3 -m unittest discover tests
 ```
 
-Aufnahme (2027-01-01, Branch `feature/screen-recording`, nur QEMU):
-Test-App mit 640×480: 29,8 Bilder/s mit Ton (440 Hz exakt) im Modus `doc`,
+Aufnahme (2027-01-01, Branch `feature/screen-recording`, QEMU und iMac G3,
+Messwerte oben): Test-App in QEMU mit 640×480: 29,8 Bilder/s mit Ton (440 Hz exakt) im Modus `doc`,
 2,0 im Modus `bench` (0,2 % der Zeit); alle Pixel bewegt 28 Bilder/s;
 Wechsel der Bildgröße, 32 Bit, voller Speicher, Absturz der App und
-Stromausfall während der Aufnahme. Nicht geprüft: echte Macs (QEMU sagt
-nichts über deren Tempo), Capture-Karte mit echtem Gerät (nur ffmpeg-Testbild),
+Stromausfall während der Aufnahme (nur QEMU). Nicht geprüft: die anderen
+Macs, echte Spiele, Capture-Karte mit echtem Gerät (nur ffmpeg-Testbild),
 Ton über Kabel, Ende der Aufnahme durch das Häkchen, 8-Bit-Bildschirme.
 
 Stand 0.4.1 (2026-12-31, noch nicht veröffentlicht): 108 Host-Unit-Tests,

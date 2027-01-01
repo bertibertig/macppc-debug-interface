@@ -565,6 +565,19 @@ pictures; sending them in `doc` mode comes on top. Still take the numbers of a
 benchmark series without a recording or with a capture card: in `bench` mode,
 too, a picture delays the frame it is taken in (`worst_ms`).
 
+**Measured on the iMac G3 400 MHz** (2027-01-01, screen 800×600 in millions of colors,
+`tests/macapp` with `show`; fps of the game, recorded pictures/s in brackets):
+
+| Game picture | without | `bench` | `doc` |
+|---|---|---|---|
+| 640×480, one bar moves | 39.7–40.0 | 39.7 (1.4) | 34.4 (29.4) |
+| 640×480, every pixel changes | 40.5 | 40.3 (1.0) | 24.5 (16.2) |
+| 320×240, every pixel changes | 166.5 | 165.7 (1.6) | 98.8 (25.2) |
+| 640×480, without `MDB_Frame` | 39.8 | 39.5 (0.1) | 33.1 (1.6) |
+
+In `doc` mode with much motion the sending is the limit (about 2.5 MB/s), not taking the pictures (3–7 ms);
+single pictures then take up to 145 ms. Without `MDB_Frame` a picture costs about 100 ms, spread over slices.
+
 **Where the pictures come from** (`--source auto|capture|agent`):
 
 1. **Capture card on the host** (target field `video`, preferred): costs the Mac nothing,
@@ -640,12 +653,12 @@ tools/emu-os9.sh start    # Mac OS 9.2.2 in QEMU with the agent (ports 12121, 21
 python3 -m unittest discover tests
 ```
 
-Recording (2027-01-01, branch `feature/screen-recording`, QEMU only):
-test app at 640×480: 29.8 pictures/s with sound (440 Hz exactly) in `doc`
+Recording (2027-01-01, branch `feature/screen-recording`, QEMU and iMac G3,
+measurements above): test app in QEMU at 640×480: 29.8 pictures/s with sound (440 Hz exactly) in `doc`
 mode, 2.0 in `bench` mode (0.2 % of the time); every pixel moving 28
 pictures/s; change of the picture size, 32 bit, full memory, crash of the app
-and power loss while recording. Not checked: real Macs (QEMU says nothing
-about their speed), a capture card with a real device (only ffmpeg's test
+and power loss while recording (QEMU only). Not checked: the other Macs,
+real games, a capture card with a real device (only ffmpeg's test
 picture), sound by cable, the tick ending a recording, 8-bit screens.
 
 Status 0.4.1 (2026-12-31, not released yet): 108 host unit tests, one of

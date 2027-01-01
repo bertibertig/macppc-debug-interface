@@ -3,7 +3,9 @@
    - with the agent: logs every key and click, checkpoints, variables
      `counter` and `label`, commands "add N", "fib N", "hang" (busy loop), "crash" (exit without
      clean shutdown), "show W H [depth [1]]" (a game in miniature: moving picture,
-     with 1 every pixel changes every time,
+     with 1 every pixel changes every time, with 2 it is not handed over, so
+     that the agent has to read the screen; "rate" tells and restarts pictures,
+     time and the longest picture,
      and a 440 Hz tone, each handed to the recorder; `shown` counts the
      pictures; "show 0 0" ends it), "quit"; profiling via -finstrument-functions
    - quits after `seconds` (default 4, command "stay" keeps it running)
@@ -48,7 +50,8 @@ static long shown;
 static GWorldPtr gShow;
 static WindowPtr gShowWin;
 static short gShowW, gShowH, gShowDepth, gShowBusy;
-static unsigned long long gToneAt;
+static unsigned long long gToneAt, gRateAt, gLastAt, gLongest;
+static long gRateFrom;
 
 static unsigned long long Now(void)
 {
@@ -70,7 +73,9 @@ static void Show(int w, int h, int depth)
     gShowWin = NewCWindow(NULL, &r, "\pShow", true, plainDBox, (WindowPtr)-1, false, 0);
     gShowW = w; gShowH = h; gShowDepth = depth;
     gToneAt = Now();
-    shown = 0;
+    shown = gRateFrom = 0;
+    gRateAt = gToneAt;
+    gLastAt = gLongest = 0;
 }
 
 static void ShowFrame(void)
@@ -87,7 +92,7 @@ static void ShowFrame(void)
                 q[x] = x >= bar && x < bar + 32 ? 0xFFFFFF : x * 3 < gShowW ? 0xFF0000 : x * 3 < gShowW * 2 ? 0xFF00 : 0xFF;
             continue;
         }
-        if (gShowBusy) {
+        if (gShowBusy == 1) {
             for (int x = 0; x < gShowW; x++) p[x] = (x * y + shown * 33) & 0x7FFF;
             continue;
         }
@@ -97,6 +102,12 @@ static void ShowFrame(void)
     SetPort(gShowWin);
     CopyBits((BitMap *)*pm, &((GrafPtr)gShowWin)->portBits, &gShow->portRect, &gShowWin->portRect, srcCopy, NULL);
     shown++;
+    {
+        unsigned long long now = Now();
+        if (gLastAt && now - gLastAt > gLongest) gLongest = now - gLastAt;
+        gLastAt = now;
+    }
+    if (gShowBusy == 2) return;
     MDB_Frame(base, row, gShowW, gShowH, gShowDepth);
     for (;;) { /* what a sound callback would have delivered since */
         static short pcm[1024];
@@ -131,6 +142,15 @@ static int OnCommand(const char *cmd, char *reply, int size)
         Show(w, h, depth);
         gShowBusy = busy;
         snprintf(reply, size, gShow ? "showing %dx%d" : "not showing", w, h);
+        return 0;
+    }
+    if (!strcmp(cmd, "rate")) {
+        unsigned long long now = Now();
+        snprintf(reply, size, "pictures=%ld ms=%ld longest_us=%ld", shown - gRateFrom,
+                 (long)((now - gRateAt) / 1000), (long)gLongest);
+        gRateFrom = shown;
+        gRateAt = now;
+        gLongest = 0;
         return 0;
     }
     if (!strcmp(cmd, "stay")) { stay = 1; snprintf(reply, size, "staying"); return 0; }
