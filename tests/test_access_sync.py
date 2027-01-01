@@ -4,6 +4,7 @@ import os
 import socketserver
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -133,6 +134,38 @@ class SyncTest(unittest.TestCase):
         self.agent.user = 0  # cleared at the Mac, no TUI running
         self.ps()
         self.assertFalse(access.user_has(self.mac))
+
+    def test_mac_access_sees_a_tick_cleared_at_the_mac(self):
+        self.agent.user = 1
+        access.exchange(self.key)
+        with self.session("a"):
+            view = ops.OPS["mac_access"].func()["mac"]
+            self.assertFalse(view["free"])
+            self.assertNotIn("min ago", view["why"])
+            self.agent.user = 0  # cleared at the Mac, no TUI running
+            access._asked.clear()
+            view = ops.OPS["mac_access"].func()["mac"]
+        self.assertTrue(view["free"])
+        self.assertIsNone(view["user"])
+
+    def test_mac_access_tells_the_age_of_a_tick_it_cannot_check(self):
+        self.agent.user = 1
+        access.exchange(self.key)
+        self.agent.shutdown()
+        self.agent.server_close()
+        with access._edit() as state:
+            state[self.key]["user"].update(since=time.time() - 7200, seen=time.time() - 3600)
+        with self.session("a"):
+            view = ops.OPS["mac_access"].func()["mac"]
+        self.assertFalse(view["free"])  # stays off limits
+        self.assertIn("as of 60 min ago", view["why"])
+
+    def test_mac_access_leaves_an_unticked_mac_alone(self):
+        self.claim("b")
+        before = self.agent.count
+        with self.session("a"):
+            self.assertFalse(ops.OPS["mac_access"].func()["mac"]["free"])
+        self.assertEqual(self.agent.count, before)
 
     def test_tick_here_reaches_the_mac_and_back(self):
         self.ps()

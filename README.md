@@ -318,7 +318,9 @@ besten im Hintergrund und arbeitet solange ohne Mac weiter:
 macdbg mac_claim --target powermacG4 --note "Autotest" --wait 3600   # endet, sobald sie dran ist
 ```
 
-`mac_access` und die TUI zeigen auch die Wartenden.
+`mac_access` und die TUI zeigen auch die Wartenden. Ist ein Häkchen
+gespeichert, fragt `mac_access` erst den Mac, ob es noch gilt. Antwortet er
+nicht, bleibt der Mac gesperrt, und es steht dabei, wie alt die Angabe ist.
 
 ## Projekte und Updates
 

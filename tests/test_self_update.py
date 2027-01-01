@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 from macdbg import jobs
 
@@ -80,9 +81,11 @@ class SelfUpdateTest(unittest.TestCase):
         self.assertNotIn("NOTE", call(3))
 
     def test_result_of_a_job_is_not_lost(self):
+        alone = mock.patch.object(jobs, "_jobs", {})  # without the jobs other tests left behind
+        alone.start()
+        self.addCleanup(alone.stop)
         job = jobs.Job("demo", "x", lambda progress: 1, (), {})
         jobs._jobs[job.id] = job
-        self.addCleanup(jobs._jobs.pop, job.id)
         self.assertTrue(jobs.unfinished())
         job.thread.start()
         job.thread.join()

@@ -34,6 +34,7 @@ claim the user took away is barred until it claims the Mac again.
 
 from __future__ import annotations
 
+import concurrent.futures
 import contextlib
 import fcntl
 import ftplib
@@ -234,7 +235,8 @@ def _refusal(key: str, state: dict, me: dict, reserve: bool = False) -> str | No
     if mac.get("user"):
         note = mac["user"].get("note")
         return (f"{key} is in use by the user" + (f" ({note})" if note else "") +
-                " - do not use it until the user unticks it at the Mac, in the TUI or with `macdbg in_use off`")
+                " - do not use it until the user unticks it at the Mac, in the TUI or with `macdbg in_use off`" +
+                _tick_age(key, mac["user"]))
     if any(_mine(b, me) for b in mac.get("barred", [])):
         return (f"the user took {key} away from this session (reservation cancelled) - stop what you do there "
                 "and ask the user; only when the user agrees, start again with mac_claim")
@@ -247,6 +249,16 @@ def _refusal(key: str, state: dict, me: dict, reserve: bool = False) -> str | No
     if queue and not holds and not _mine(queue[0], me):
         return f"{key} is free, but others waited for it first; next is {_waiter(queue[0])}" + HOW_TO_WAIT
     return None
+
+
+def _tick_age(key: str, tick: dict) -> str:
+    """A warning when the tick may be out of date: the user could have cleared
+    it at the Mac, which has not been reached since."""
+    age = time.time() - max(tick.get("seen", 0), tick.get("since", 0))
+    if age < 2 * TOUCH or not _agents_of(key):  # without an agent the tick exists only here
+        return ""
+    return (f" (as of {round(age / 60)} min ago, the Mac could not be asked since: the user may have cleared it "
+            "there; ask the user)")
 
 
 def _touch(key: str, state: dict, me: dict):
@@ -380,6 +392,11 @@ def sync(ftp: ftplib.FTP, key: str):
                 ftp.sendcmd(f"SITE ACCESS TICK {int(at_mac)} {int(tick)}")
                 with _edit() as state:
                     state.setdefault(key, {}).setdefault("agreed", {})[agent_id] = tick
+    mac = _load().get(key, {})
+    if mac.get("user", {}).get("seen", 0) < time.time() - TOUCH and mac.get("agreed", {}).get(agent_id):
+        with _edit() as state:  # the tick stands on both sides as of now
+            if state.get(key, {}).get("user"):
+                state[key]["user"]["seen"] = time.time()
     claims = _now().get(key, {}).get("claims", [])[:SHOWN]
     revision = _revision(claims)
     if revision != told.get("rev") or told["cancelled"]:
@@ -439,6 +456,17 @@ def _ask_mac(key: str):
     _asked[key] = time.time() + 15
     # not often: whoever has it may be measuring, and an old agent has nothing to tell
     _asked[key] = time.time() + {"old": 300, "away": 30}.get(exchange(key), 15)
+
+
+def refresh(targets: list[dict]):
+    """Asks the Macs that are ticked here whether they still are: a tick
+    cleared at the Mac is known only after the next contact. Nobody measures on
+    a ticked Mac, so this disturbs nothing; the others are left alone."""
+    state = _load()
+    keys = {key for key in map(mac_key, targets) if state.get(key, {}).get("user")}
+    if keys:
+        with concurrent.futures.ThreadPoolExecutor(len(keys)) as pool:
+            list(pool.map(_ask_mac, keys))
 
 
 def publish(t: dict):

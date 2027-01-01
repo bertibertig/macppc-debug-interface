@@ -8,9 +8,11 @@ from .ops import TARGET, OpError, Param, op
 
 
 @op("access", "Which Macs are free: the user's tick (in use by the user, nobody else may touch the "
-    "Mac) and the claims of sessions, ports and running jobs, and who waits for it. Contacts no Mac.", target=TARGET)
+    "Mac) and the claims of sessions, ports and running jobs, and who waits for it. Asks only ticked Macs, whether "
+    "the tick still stands; if such a Mac does not answer, `why` says how old the tick is.", target=TARGET)
 def op_mac_access(target=None):
     targets = {target: config.target(target)} if target else config.all_targets()
+    access.refresh(list(targets.values()))
     return {name: access.view(t) for name, t in targets.items()}
 
 

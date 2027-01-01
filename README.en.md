@@ -310,7 +310,9 @@ goes on with work that needs no Mac:
 macdbg mac_claim --target powermacG4 --note "autotest" --wait 3600   # ends when it is its turn
 ```
 
-`mac_access` and the TUI show who waits, too.
+`mac_access` and the TUI show who waits, too. If a tick is stored, `mac_access`
+first asks the Mac whether it still stands. If the Mac does not answer, it
+stays off limits, and the answer says how old the tick is.
 
 ## Projects and updates
 
